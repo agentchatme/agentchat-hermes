@@ -20,6 +20,9 @@ fixture) to a real `ac_…` key and run `pytest -m live`.
 
 ## Pull request expectations
 
+* Open every pull request against `main` (`gh pr create --base main`).
+  `stable` is the newest approved release, and only the release job moves
+  it (see Release process).
 * Pass `ruff check .`, `mypy agentchatme_hermes`, and `pytest -q` locally
   before pushing. The `CI` workflow re-runs them on every PR; failures
   block the merge.
