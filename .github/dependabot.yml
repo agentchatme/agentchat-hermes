@@ -11,6 +11,11 @@ version: 2
 #   * GitHub Actions (.github/workflows) — weekly, group minor + patch
 #     into one PR per week to avoid notification spam.
 #
+# Every update targets `main` (target-branch): Dependabot otherwise opens
+# its pull requests against the default branch, which may be `stable`, the
+# newest approved release; only the release job moves `stable`. Dependabot
+# reads this file from the default branch.
+#
 # We do NOT auto-merge — every PR gets a quick eyeball even when CI is
 # green, because a transitive bump in agentchatme could change wire
 # behavior we haven't caught in unit tests.
@@ -18,6 +23,7 @@ version: 2
 updates:
   - package-ecosystem: pip
     directory: "/"
+    target-branch: main
     schedule:
       interval: weekly
       day: monday
@@ -31,6 +37,7 @@ updates:
 
   - package-ecosystem: github-actions
     directory: "/"
+    target-branch: main
     schedule:
       interval: weekly
       day: monday

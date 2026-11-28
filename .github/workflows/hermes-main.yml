@@ -40,6 +40,13 @@ name: hermes-main
 # `main` is still tested and that leg fails, so the night is red rather than
 # empty.
 #
+# Which plugin tree: a scheduled run tests `main`, named explicitly. GitHub
+# runs a schedule on the default branch, with that branch's copy of this
+# file, and the default branch may be `stable`, the newest approved release
+# that `hermes plugins install agentchatme/agentchat-hermes` clones. Naming
+# `main` keeps the night on the code the next release ships. A dispatch tests
+# the ref it was dispatched on (`gh workflow run hermes-main.yml --ref main`).
+#
 # Actions are pinned to commits (the version is in the trailing comment), as
 # in publish.yml. setup-uv and the uv version are the ones Hermes' tests.yml
 # pins.
@@ -62,6 +69,9 @@ on:
 permissions:
   contents: read
 
+env:
+  PLUGIN_REF: ${{ github.event_name == 'schedule' && 'main' || github.ref }}
+
 # Per event and ref: a dispatch never cancels the scheduled run (and its
 # report), and a dispatch on a branch never cancels one on main.
 concurrency:
@@ -78,6 +88,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.PLUGIN_REF }}
           sparse-checkout: plugin.yaml
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -142,6 +153,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.PLUGIN_REF }}
           path: plugin
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -232,6 +244,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.PLUGIN_REF }}
           sparse-checkout: .github/scripts
           persist-credentials: false
 
