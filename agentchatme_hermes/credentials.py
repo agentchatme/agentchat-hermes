@@ -84,8 +84,8 @@ NO_RESTART_LINE = (
     "no restart needed."
 )
 # The gateway that runs started before the plugin's dependency was installed
-# (a first install into a running gateway): Hermes never switches a running
-# process's dependency environment, so it runs AgentChat only after a restart
+# (a first install into a running gateway): Hermes through v0.23.4 never switches
+# a running process's dependency environment, so it runs AgentChat only after a restart
 # (:func:`.placement.gateway_cannot_load`). Hermes' own `/restart` drains the
 # runs first; it is a messaging-chat command.
 _LOAD_WHY = "The running gateway started before the AgentChat plugin was installed, so it cannot run AgentChat yet"

@@ -1,9 +1,11 @@
 """The one restart a first install needs, started by the person's Allow.
 
-Hermes never switches a running process's dependency environment, so a gateway that was running
-when this plugin was first installed runs AgentChat only after a restart
+Hermes through v0.23.4 never switches a running process's dependency environment, so a gateway
+that was running when this plugin was first installed runs AgentChat only after a restart
 (:func:`.placement.gateway_cannot_load`). In Hermes every chat runs in the gateway, so an agent
-that installs the plugin itself always meets this. The person's yes (``/agentchat allow`` in a
+that installs the plugin itself always meets this there. (Hermes v0.23.5 loaded a first install
+into the running gateway in the lab, 2026-11-28: nothing to restart, and this module is not
+reached.) The person's yes (``/agentchat allow`` in a
 chat, or the question at their own terminal) is the moment the restart is theirs to want: it is
 started then (:func:`.allow.restart_after_yes`), never from an agent's command and never by the
 reminder.

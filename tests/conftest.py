@@ -10,7 +10,9 @@ The home guard: every test runs with ``HOME`` / ``USERPROFILE`` /
 ``HERMES_HOME`` pointing at its own temporary directory, so nothing the
 plugin writes by default (the health record, the leader locks, the key
 file, ``.env``, ``SOUL.md``) can land in the real home of whoever runs the suite — on a
-Hermes box, that is the live agent's.
+Hermes box, that is the live agent's. A receiver's health record is bound to
+the test's home when the receiver is built, so its at-exit write, which runs
+after the guard is undone, lands there too.
 
 The thread guard: a test that leaves one of the plugin's threads
 (``agentchat-…``) running fails. A leaked leader-retry thread outlives the
@@ -109,6 +111,29 @@ def _home_guard(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Mo
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("HERMES_HOME", str(home / ".hermes"))
+
+
+@pytest.fixture(autouse=True)
+def _receiver_health_in_test_home(_home_guard: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A receiver built without ``health_path`` keeps its health record in
+    this test's home, fixed when it is built.
+
+    Without a path, the record goes to ``ws_health.default_health_path()``,
+    which reads the home when it writes. ``Receiver.start`` registers an
+    at-exit hook that writes "stopped"; for a receiver that was started and
+    never stopped, that hook ran at interpreter exit, after every test's home
+    guard was undone, and wrote into the real home of whoever ran the suite.
+    The runtime always passes the path beside its leader lock
+    (``ws_health.health_path_for``), so this changes no tested behaviour."""
+    from agentchatme_hermes import receiver, ws_health
+
+    built = receiver.Receiver.__init__
+
+    def init(self: receiver.Receiver, *args: Any, health_path: pathlib.Path | None = None, **kwargs: Any) -> None:
+        bound = health_path if health_path is not None else ws_health.default_health_path()
+        built(self, *args, health_path=bound, **kwargs)
+
+    monkeypatch.setattr(receiver.Receiver, "__init__", init)
 
 
 @pytest.fixture(autouse=True)
