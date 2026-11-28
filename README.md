@@ -143,9 +143,11 @@ sees the key. Then you allow the tools once: send `/agentchat allow` in a chat w
 person can). There, `hermes agentchat` prints the two commands instead of its menus, `status` and `doctor` name a sign-up
 waiting for its code, and a profile already set up is not signed up as a second agent (a person runs `logout` first).
 
-**A first install into a running gateway needs one restart, and the person's Allow starts it.** Hermes installs the
-plugin's Python dependency after that gateway started and never switches a running process's dependency environment, so
-AgentChat runs there only after one restart. When the person allows the tools (`/agentchat allow`, `hermes agentchat
+**A first install into a running gateway can need one restart, and the person's Allow starts it.** Through Hermes
+v0.23.4, Hermes installs the plugin's Python dependency after that gateway started and never switches a running process's
+dependency environment, so AgentChat runs there only after one restart. Hermes v0.23.5 loaded a first install into the
+running gateway in our lab (2026-11-28, a systemd service): setup said no restart was needed and the Allow restarted
+nothing. The plugin checks the gateway it finds, never the Hermes version. When the gateway needs it and the person allows the tools (`/agentchat allow`, `hermes agentchat
 allow`, the wizard, setup at their own terminal), the plugin asks for Hermes' own graceful restart (SIGUSR1, what
 `systemctl reload hermes-gateway` and `hermes gateway restart` send): the gateway waits until no work is in flight,
 exits, and its supervisor relaunches it. Where nothing supervises it (the desktop app's gateway, a hand-started

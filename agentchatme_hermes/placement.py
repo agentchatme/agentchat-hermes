@@ -484,8 +484,9 @@ def note_gateway_cannot_load(home: Path, problem: str) -> None:
     """In a gateway whose plugin load found no usable SDK: record this process
     (pid and start time) for the profile, so every other process tells this
     gateway apart from the next one. A first install into a running gateway
-    lands here: Hermes installs the dependency after the gateway started and
-    never switches a running process's dependency environment. Never raises."""
+    lands here on Hermes through v0.23.4: it installs the dependency after the
+    gateway started and never switches a running process's dependency
+    environment. Never raises."""
     import os
 
     from .allow import process_start_time

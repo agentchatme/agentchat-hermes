@@ -1,7 +1,7 @@
 """A first install into a running gateway: AgentChat runs there only after one restart.
 
-Hermes installs the plugin's dependency after that gateway started and never
-switches a running process's dependency environment (lab, 2026-11-27: the
+Hermes through v0.23.4 installs the plugin's dependency after that gateway started
+and never switches a running process's dependency environment (lab, 2026-11-27: the
 enable printed "Restart them to load the plugin", the gateway logged no SDK,
 and setup said "no restart needed"). The gateway records itself
 (:func:`placement.note_gateway_cannot_load`); every other process compares

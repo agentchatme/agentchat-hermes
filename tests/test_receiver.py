@@ -362,6 +362,22 @@ def test_stop_before_start_is_harmless(tmp_path: Path) -> None:
     assert MagicMock is not None and not receiver.alive
 
 
+def test_a_test_receivers_exit_record_stays_in_the_test_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The at-exit hook runs after the home guard is undone (conftest): a
+    receiver built here without ``health_path`` still writes into this
+    test's home, never into the home that is back by then."""
+    from agentchatme_hermes.ws_health import default_health_path
+
+    test_home_record = default_health_path()
+    receiver = _receiver(tmp_path)
+    real_home = tmp_path / "the-real-home"
+    monkeypatch.setenv("HOME", str(real_home))  # what interpreter exit sees
+    monkeypatch.setenv("USERPROFILE", str(real_home))
+    receiver._stopped_at_exit()  # what atexit runs
+    assert not (real_home / ".hermes" / "agentchat-ws-health.json").exists()
+    record = read_ws_health(test_home_record)
+    assert record is not None and record["state"] == "stopped"
+
 
 class TestSupervisionEdges:
     def test_a_cancelled_main_is_rebuilt_not_fatal(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -423,7 +439,10 @@ class TestSupervisionEdges:
         seen: list[str | None] = []
         monkeypatch.setattr(receiver, "_supervise", lambda: seen.append(override.get()))
         receiver.start()
-        receiver._thread.join(5.0)  # type: ignore[union-attr]
+        try:
+            receiver._thread.join(5.0)  # type: ignore[union-attr]
+        finally:
+            receiver.stop()  # also takes its at-exit hook off, as a gateway's shutdown would
         assert seen == [str(home)], "texts listeners and tray reads see this profile's home"
         assert override.get() is None, "the test thread is untouched"
 

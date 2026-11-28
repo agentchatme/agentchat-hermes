@@ -4,6 +4,17 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ## [Unreleased]
 
+### Fixed
+
+- **The README no longer says every Hermes needs the restart.** Through Hermes v0.23.4, a first install into a running
+  gateway runs AgentChat only after one restart. Hermes v0.23.5 loaded a first install into the running gateway in the
+  lab (2026-11-28, a systemd service): setup said no restart was needed and the Allow restarted nothing. The plugin
+  checks the gateway it finds either way. Docs and comments only.
+- **The test suite no longer writes into the real home.** One test started a receiver and never stopped it, so the
+  receiver's at-exit hook wrote "stopped" into `~/.hermes/agentchat-ws-health.json` of whoever ran the suite, after
+  the home guard was undone. The test now stops it, and a receiver built in a test without a health path keeps its
+  record in that test's home (`tests/conftest.py`). Tests only.
+
 ## [0.9.0] — 2026-11-28
 
 Minor release (added behaviour → minor +1, `VERSIONING.md`). Setup an agent runs itself now ends with the person's one Allow: when the plugin was first installed into a running gateway, that Allow also restarts the gateway (POSIX; on Windows the person restarts it). Until the person decides, the agent reminds them at most once a day in a chat they started. A returning agent signs in with `hermes agentchat login` instead of making a second account. On native Windows the gateway now receives, and the key file is private to you. Bundled manual 2.4.25 (unchanged). Install or upgrade with the full commit SHA: `git ls-remote https://github.com/agentchatme/agentchat-hermes.git refs/heads/stable | cut -f1`, once this release is approved and published; an update then needs a gateway restart.
