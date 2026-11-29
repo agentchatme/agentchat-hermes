@@ -696,6 +696,28 @@ class TestToolsSwitch:
         assert woken == ["wake"]
         inv.set_wake(None)
 
+    def test_the_minute_check_has_hermes_read_an_unread_key_again(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Allowed, no tools, and Hermes failed the server for the unset
+        ``${AGENTCHAT_API_KEY}``: the minute check hands Hermes' reading of the
+        server to the heal (which reads the key again only for that cause), and
+        never while the tools are registered."""
+        from agentchatme_hermes.hosted_tools import ServerState
+
+        inv = _invoker(monkeypatch, home=tmp_path / "p11")
+        self._switch(monkeypatch, "full", via="trust")
+        registered = self._registered(monkeypatch)
+        unset = ServerState("failed", "${AGENTCHAT_API_KEY} in url/headers is not set")
+        monkeypatch.setattr(invoker_module, "hosted_server_state", lambda: unset)
+        healed: list[Any] = []
+        monkeypatch.setattr(invoker_module, "heal_missing_key", healed.append)
+        inv.check_tools()
+        assert healed == [unset]
+        registered[0] = ["mcp_agentchat_agentchat_inbox"]
+        inv.check_tools()
+        assert healed == [unset], "not while the tools are there"
+
     def test_no_wake_when_no_cycle_waited(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         inv = _invoker(monkeypatch, home=tmp_path / "p10")
         woken: list[str] = []

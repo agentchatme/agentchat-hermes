@@ -1204,6 +1204,39 @@ def test_the_startup_path_puts_the_key_where_the_tools_header_reads_it(
     assert not (_hermes_home / ".env").exists() or key not in (_hermes_home / ".env").read_text(encoding="utf-8")
 
 
+def test_a_key_saved_after_hermes_read_the_sources_reaches_the_tools_header(
+    _hermes_home: Path, _source_registry: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hermes Desktop, Nov 29: the plugin loaded before the agent signed up.
+    After the key was saved, Hermes' per-profile load read the sources first
+    (it keeps a per-profile copy and marks the home read, the environment
+    untouched), so the process load the gateway's MCP reconcile runs read
+    nothing again and ``Bearer ${AGENTCHAT_API_KEY}`` stayed unresolved until a
+    restart. The plugin's re-read (Hermes' own post-discovery sequence) fixes
+    it, in the order the gateway ran it."""
+    from fake_keys import api_key
+
+    from agentchatme_hermes import key_refresh, key_source, key_store
+
+    key = api_key("contract_late_key_value")
+    monkeypatch.setenv("AGENTCHAT_API_KEY", "")
+    monkeypatch.delenv("AGENTCHAT_API_KEY")
+    (_hermes_home / "config.yaml").write_text(_SECRETS_BLOCK, encoding="utf-8")
+    constants = _import("hermes_constants")
+    _source_registry.register_source(key_source.build_key_source(), scope=constants.hermes_home_key(_hermes_home))
+    env_loader = _import("hermes_cli.env_loader")
+    env_loader.reset_secret_source_cache(_hermes_home)
+    key_store.write_store(_hermes_home, api_key=key, handle="x", api_base="https://api.agentchat.me")
+    env_loader.hydrate_profile_secret_sources(_hermes_home)  # the per-profile load ran first
+    env_loader.load_hermes_dotenv(hermes_home=_hermes_home)  # what the MCP reconcile runs
+    expand = _import("hermes_cli.config")._expand_env_vars
+    # Unresolved here on v0.23.2 to main of 2026-11-29 (the latch); a Hermes
+    # that fixes it resolves it already, and the re-read must keep it so.
+    with _home_override(_hermes_home):
+        assert key_refresh.refresh_key_for_hosted_tools(_hermes_home, why="contract") == "refreshed"
+    assert expand("Bearer ${AGENTCHAT_API_KEY}") == f"Bearer {key}"
+
+
 def test_hermes_keeps_the_key_out_of_the_agents_commands(
     _hermes_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

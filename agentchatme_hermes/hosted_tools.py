@@ -244,6 +244,21 @@ def hosted_tools_ready(probe: Probe | None = None) -> bool | None:
     return bool(names)
 
 
+def heal_missing_key(state: ServerState | None) -> None:
+    """A server Hermes failed because ``${AGENTCHAT_API_KEY}`` did not
+    resolve, while the key file holds a key: have Hermes read the profile's
+    sources again (:func:`.key_refresh.self_heal`, rate-limited), so its own
+    next try connects. Runs in the caller's profile scope; never raises."""
+    try:
+        from .key_refresh import is_missing_key_cause, self_heal
+        from .profile_scope import resolve_hermes_home
+
+        if state is not None and state.parked and is_missing_key_cause(state.error):
+            self_heal(resolve_hermes_home())
+    except Exception:
+        logger.debug("hosted_tools: reading the key again raised", exc_info=True)
+
+
 def wait_for_hosted_tools(
     *,
     timeout_s: float = HOSTED_TOOLS_WAIT_S,
@@ -286,6 +301,7 @@ def wait_for_hosted_tools(
     started = now()
     state = state_probe()
     if state is not None and state.parked:
+        heal_missing_key(state)
         logger.info(
             "AgentInvoker: hosted AgentChat tools not registered — Hermes parked mcp_servers.agentchat "
             "(%s); holding the %s up to %.0fs",

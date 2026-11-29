@@ -4,6 +4,19 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ## [Unreleased]
 
+### Fixed
+
+- **A new agent's AgentChat tools connect without a gateway restart.** In Hermes Desktop the plugin was installed
+  into the running gateway before the agent signed up; after the person's Allow every connect of
+  `mcp_servers.agentchat` failed with `${AGENTCHAT_API_KEY} in url/headers is not set`, until the gateway restarted.
+  Hermes reads a profile's secret sources once per process and profile, and when its per-profile load ran first
+  after the key was saved, the process environment the gateway's MCP reconcile reads never got the key (reproduced
+  against Hermes v0.23.5's own code; the same on v0.23.2 and `main`). The gateway now has Hermes read the key file
+  again, with Hermes' own post-discovery sequence for that profile only (`key_refresh.py`): when the plugin starts
+  after `register()` (the key came later), on the person's yes before the entry is written, and, at most every 5
+  minutes, while Hermes reports the server failed for exactly that cause. Every OS, every gateway kind; no restart.
+  `docs/hermes-coupling.md` names the new internal import (`hermes_cli.env_loader`) and the upstream ask.
+
 ## [0.9.2] — 2026-11-29
 
 Patch release (fixed existing behaviour → patch +1, `VERSIONING.md`). The manifest declares the `pre_llm_call` hook the

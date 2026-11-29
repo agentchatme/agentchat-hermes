@@ -752,6 +752,11 @@ class TestSlashCommand:
             lambda api_base, decision=None: placed.append(decision) or PlacementStep("mcp", status, "why", outcome),
         )
         monkeypatch.setattr(leader_lock, "is_hermes_gateway_process", lambda: gateway)
+        from agentchatme_hermes import key_refresh
+
+        monkeypatch.setattr(
+            key_refresh, "refresh_key_for_hosted_tools", lambda home, *, why: placed.append("refresh") or "refreshed"
+        )
         return placed
 
     def _run(self, tmp_path: Path, chat: _Chat, args: str = "allow") -> str:
@@ -776,7 +781,7 @@ class TestSlashCommand:
                 [{"value": "allow", "label": "Allow"}, {"value": "no", "label": "Don't allow"}],
             )
         ]
-        assert placed == ["yes"]
+        assert placed == ["refresh", "yes"], "Hermes reads the key again before the entry is written"
         assert reply == "AgentChat tools allowed for @alice. The gateway connects them within about a minute."
 
     def test_allow_over_an_untrusted_entry_in_the_gateway_applies_in_two_steps(
@@ -784,7 +789,7 @@ class TestSlashCommand:
     ) -> None:
         placed = self._wire(monkeypatch, tmp_path, state="not_allowed", allowance=_allowance(), outcome="applying")
         reply = self._run(tmp_path, _Chat("allow"))
-        assert placed == ["yes", "completion"], "the gateway finishes the second step"
+        assert placed == ["refresh", "yes", "completion"], "the gateway finishes the second step"
         assert reply == "AgentChat tools allowed for @alice; it takes effect within about three minutes."
 
     def test_allow_with_no_gateway_running_is_changed_in_place(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -837,7 +842,7 @@ class TestSlashCommand:
             reply = str(handler("allow"))
         finally:
             _ASKER.reset(token)
-        assert seen == [False] and placed == ["yes"] and reply.startswith("AgentChat tools allowed")
+        assert seen == [False] and placed == ["refresh", "yes"] and reply.startswith("AgentChat tools allowed")
 
     def test_allowed_meanwhile_is_not_written_again(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         placed = self._wire(monkeypatch, tmp_path, state="not_allowed_yet", allowance=_allowance("missing", None))
@@ -859,7 +864,7 @@ class TestSlashCommand:
         placed = self._wire(monkeypatch, tmp_path, state="allowed", allowance=_allowance("ours", "untrusted", "approvals_off"), outcome="applying")
         chat = _Chat("allow")
         self._run(tmp_path, chat)
-        assert chat.asked and placed[0] == "yes"
+        assert chat.asked and placed[:2] == ["refresh", "yes"]
 
     def test_a_yes_being_applied_is_finished_not_asked(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         placed = self._wire(monkeypatch, tmp_path, state="applying", allowance=_allowance("missing", None))
