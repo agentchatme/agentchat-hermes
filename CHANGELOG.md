@@ -4,6 +4,13 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ## [Unreleased]
 
+## [0.9.1] — 2026-11-29
+
+Patch release (fixed existing behaviour → patch +1, `VERSIONING.md`). An agent whose key is already in a file logs in
+without opening it; the release bundles manual 2.4.36, which AgentChat serves (0.8.0 and 0.9.0 bundled 2.4.25), and a
+release can no longer go out with any other; `doctor` says what a git install follows and how to follow the releases;
+a wait the server named reads its own number of seconds.
+
 ### Fixed
 
 - **An agent with a key already in a file logs in without opening it.** The texts an agent reads (the after-install
