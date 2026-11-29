@@ -13,11 +13,14 @@ from __future__ import annotations
 import logging
 import sys
 import types
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from agentchatme_hermes import hosted_tools
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def _fake_registry(monkeypatch: pytest.MonkeyPatch, *, toolset: list[str] | None = None, all_names: list[str] | None = None, raise_on: str | None = None) -> None:
@@ -281,6 +284,31 @@ class TestParked:
         assert "run `hermes gateway restart`, or send /reload-mcp in a messaging chat this gateway serves" in line
         assert "not in Desktop or a terminal chat" in line
         assert "mcp SDK" not in line, "not the wrong cause"
+
+    @pytest.mark.parametrize(
+        ("error", "heals"),
+        [
+            ("MCP server 'agentchat': ${AGENTCHAT_API_KEY} in url/headers is not set in this profile's .env or secret source", True),
+            ("All connection attempts failed; [Errno 111] Connect call failed ('66.241.125.41', 443)", False),
+        ],
+    )
+    def test_a_server_failed_for_the_unset_key_has_hermes_read_the_key_again(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: str, heals: bool
+    ) -> None:
+        """Desktop, Nov 29: Hermes failed the server because the variable did
+        not resolve while the key file held the key. The held turn has Hermes
+        read the key file again (rate-limited) and Hermes' own next try
+        connects; any other cause is left to Hermes."""
+        from agentchatme_hermes import key_refresh, profile_scope
+
+        hermes = _ParkedHermes(monkeypatch)
+        hermes.error = error
+        healed: list[Path] = []
+        monkeypatch.setattr(key_refresh, "self_heal", lambda home: healed.append(home) or "refreshed")
+        monkeypatch.setattr(profile_scope, "resolve_hermes_home", lambda: tmp_path)
+        clock = _Clock()
+        assert hosted_tools.wait_for_hosted_tools(timeout_s=1.0, poll_s=0.5, sleep=clock.sleep, now=clock.now) is False
+        assert healed == ([tmp_path] if heals else [])
 
     def test_the_plugin_has_no_reconnect_request(self) -> None:
         assert not hasattr(hosted_tools, "request_reconnect")

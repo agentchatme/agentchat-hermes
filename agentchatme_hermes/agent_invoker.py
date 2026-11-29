@@ -95,7 +95,12 @@ from .config import (
     DEFAULT_TURN_IDLE_S,
     DEFAULT_TURN_MAX_S,
 )
-from .hosted_tools import hosted_server_state, hosted_tool_names, wait_for_hosted_tools
+from .hosted_tools import (
+    heal_missing_key,
+    hosted_server_state,
+    hosted_tool_names,
+    wait_for_hosted_tools,
+)
 from .model_call import (
     DEFAULT_MAX_TOKENS,
     GATE_CALL_PURPOSE,
@@ -345,8 +350,18 @@ class AgentInvoker:
 
         state = self._switch_now()
         if state not in PAUSED_STATES:
+            self._heal_if_key_unread()
             self._wake_if_tools_back()
         return state
+
+    def _heal_if_key_unread(self) -> None:
+        """No hosted tools, and Hermes failed the server because
+        ``${AGENTCHAT_API_KEY}`` did not resolve: have it read the key file
+        again (rate-limited, :func:`.key_refresh.self_heal`) so its own next
+        try connects, before the next message needs the tools."""
+        if hosted_tool_names() != []:
+            return
+        heal_missing_key(hosted_server_state())
 
     def _want_tools(self) -> None:
         with self._switch_lock:

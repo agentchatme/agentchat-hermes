@@ -1274,6 +1274,13 @@ def _written_answer(decision: Decision, *, scope: ProfileScope, agent: str) -> s
     api_base = _api_base(scope.home)
     if decision == "yes" and read_switch(scope.home, api_base=api_base).by_tier:
         return f"AgentChat tools are already allowed for {agent}."  # allowed meanwhile
+    if decision == "yes" and is_hermes_gateway_process():
+        # The gateway connects the entry written next from a thread that reads
+        # the key as Hermes last read this profile's sources: read them again
+        # first, in case the key was saved after that (a first install).
+        from .key_refresh import refresh_key_for_hosted_tools
+
+        refresh_key_for_hosted_tools(scope.home, why="the person allowed the AgentChat tools")
     step = place_mcp(api_base, decision=decision)
     if step.failed:
         return f"AgentChat tools: nothing changed — {step.detail}"

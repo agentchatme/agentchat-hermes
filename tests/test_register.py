@@ -1097,6 +1097,44 @@ class TestActivationInTheProfilesScope:
         assert watcher._thread is not None and watcher._thread.name == "agentchat-activation"
         watcher._thread.join(5.0)
 
+    @pytest.mark.parametrize("outcome", ["active", "unconfigured", "closed"])
+    def test_a_late_start_has_hermes_read_the_key_again(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: str
+    ) -> None:
+        """Desktop, Nov 29: the plugin loaded before the agent signed up, so
+        Hermes had read the profile's sources without the key and never read
+        them again; the tools' header stayed unresolved. A start from the
+        watcher (after ``register()``) has Hermes read them again; nothing
+        else does."""
+        from agentchatme_hermes import _register, key_refresh
+        from agentchatme_hermes._register import ActivationWatcher
+
+        home = tmp_path / ".hermes"
+        refreshed: list[tuple[Path, str]] = []
+        monkeypatch.setattr(
+            key_refresh, "refresh_key_for_hosted_tools", lambda h, *, why: refreshed.append((h, why)) or "refreshed"
+        )
+        watcher = ActivationWatcher(hermes_home=home, profile="default", gateway_mode=True)
+        monkeypatch.setattr(_register, "ACTIVATION_RETRY_S", 0.01)
+        results = iter([outcome, "closed"])
+        monkeypatch.setattr(watcher, "attempt", lambda: next(results))
+        watcher.start()
+        assert watcher._thread is not None
+        watcher._thread.join(5.0)
+        assert refreshed == ([(home, "the key was saved after the gateway started")] if outcome == "active" else [])
+
+    def test_the_first_start_leaves_the_reading_to_hermes(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        """At ``register()`` Hermes reads the sources itself right after plugin discovery."""
+        from agentchatme_hermes import key_refresh
+        from agentchatme_hermes._register import ActivationWatcher
+
+        refreshed: list[Any] = []
+        monkeypatch.setattr(key_refresh, "refresh_key_for_hosted_tools", lambda *a, **k: refreshed.append(a))
+        watcher = ActivationWatcher(hermes_home=tmp_path / ".hermes", profile="default", gateway_mode=True)
+        monkeypatch.setattr(watcher, "try_activate", lambda: "active")
+        assert watcher.attempt() == "active"
+        assert refreshed == []
+
 
 class _UnloadCtx:
     """A plugin context with Hermes' ``on_unload``: records the callbacks."""

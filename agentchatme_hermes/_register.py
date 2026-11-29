@@ -570,12 +570,28 @@ class ActivationWatcher:
         # multiplexed gateway: the launch profile's are not this profile's).
         while not self._stop.wait(self.next_delay()):
             try:
-                if self.attempt() in ("active", "closed"):
+                outcome = self.attempt()
+                if outcome == "active":
+                    self._key_arrived_late()
+                if outcome in ("active", "closed"):
                     return
             except Exception:
                 # The watcher must outlive any surprise; log and keep going.
                 logger.exception("agentchat plugin: activation attempt raised")
                 self._failures += 1
+
+    def _key_arrived_late(self) -> None:
+        """The runtime started after ``register()``: the key was saved after
+        Hermes read this profile's secret sources (at plugin discovery), and
+        Hermes reads them once per process. Have it read them again, so the
+        hosted tools' header resolves when their entry is written
+        (:mod:`.key_refresh`). In the profile's scope; never raises."""
+        try:
+            from .key_refresh import refresh_key_for_hosted_tools
+
+            self._scope.run(refresh_key_for_hosted_tools, self._hermes_home, why="the key was saved after the gateway started")
+        except Exception:
+            logger.debug("agentchat plugin: reading the key again after a late start raised", exc_info=True)
 
 
 def _close_on_unload(ctx: Any, watcher: ActivationWatcher) -> None:
