@@ -12,6 +12,7 @@ import json
 import os
 import shlex
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,13 @@ SDK_REQUIREMENT = f"{KIT_REQUIREMENT},<2"
 _MANUAL_RETRY_FLOOR = (1, 6, 1)
 # The repo a git install clones, when Hermes' install record names no source.
 _REPO_URL = "https://github.com/agentchatme/agentchat-hermes.git"
+# The branch the release workflow moves to each release once it is published,
+# and the repository's default branch: what `hermes plugins install` without
+# --ref clones, and what `hermes plugins update` then pulls. An install made
+# while `main` was the default follows `main` (Hermes' update pulls the branch
+# the checkout is on) until it is installed again.
+RELEASE_BRANCH = "stable"
+_WORK_BRANCH = "main"
 
 
 def kit_problem() -> str | None:
@@ -73,8 +81,10 @@ def sdk_update_command() -> str:
       declares, at install, reinstall and update, after a yes (``--yes-deps``),
       and leaves the plugin disabled on a no; the plugin installs nothing
       itself. ``hermes plugins update <directory>``, in the profile whose
-      ``plugins/`` holds the directory; a copy pinned with ``--ref``, which
-      ``update`` refuses, is installed again at a release's commit.
+      ``plugins/`` holds the directory (a catalog install re-pins to the
+      catalog's pin); a git copy pinned with ``--ref``, which ``update``
+      refuses, or one that follows ``main``, is installed again at the newest
+      release (:func:`newest_release_command`).
     - A pip install: ``python -m pip install -U`` in the environment that runs
       Hermes (:data:`sys.executable`).
     """
@@ -86,19 +96,130 @@ def sdk_update_command() -> str:
         return f"{_quoted(sys.executable)} -m pip install -U {_quoted(SDK_REQUIREMENT, always=True)}"
     if directory is None:
         return "hermes plugins update agentchat"
+    install = git_install(directory)
+    if install is not None and (install.pinned or install.branch == _WORK_BRANCH):
+        return newest_release_command(install)
+    return f"{_hermes_for(directory)} plugins update {directory.name}"
+
+
+@dataclass(frozen=True)
+class GitInstall:
+    """A directory plugin Hermes installed from git, outside its catalog: its
+    install record (``plugins/.install-metadata.json``) and the branch its
+    checkout is on."""
+
+    directory: Path
+    source: str
+    pinned: bool
+    revision: str
+    branch: str | None
+
+
+def git_install(directory: Path) -> GitInstall | None:
+    """The git install at ``directory``, or ``None``: no install record (a
+    copy left there), or a catalog install (``hermes plugins update`` re-pins
+    those). Never raises."""
+    record = _install_record(directory)
+    if not record or _catalog_name(record) is not None:
+        return None
+    source, revision = record.get("source"), record.get("revision")
+    return GitInstall(
+        directory=directory,
+        source=source if isinstance(source, str) and source else _REPO_URL,
+        pinned=record.get("pinned") is True,
+        revision=revision.lower() if isinstance(revision, str) else "",
+        branch=checkout_branch(directory),
+    )
+
+
+def checkout_branch(directory: Path) -> str | None:
+    """The branch the git checkout at ``directory`` is on, from ``.git/HEAD``
+    (no git needed); ``None`` when it is detached (an install with ``--ref``),
+    not a checkout, or unreadable."""
+    try:
+        head = (directory / ".git" / "HEAD").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    prefix = "ref: refs/heads/"
+    return (head[len(prefix):] or None) if head.startswith(prefix) else None
+
+
+def newest_release_command(install: GitInstall) -> str:
+    """The one command that installs the newest release over ``install``.
+
+    Hermes replaces the plugin's code and keeps the profile's state: the key
+    file, ``config.yaml`` (the plugin's settings, the hosted tools' entry and
+    its Allow) and ``SOUL.md`` live outside the directory, and a reinstall of
+    the same source carries the user's files in the directory over. Without
+    ``--ref`` Hermes clones the default branch (``stable``) and the copy
+    follows it, so ``hermes plugins update`` brings each release after. A
+    pinned copy stays pinned (a reinstall of the same source without
+    ``--ref`` keeps the old pin): ``--ref`` gets the commit ``stable`` points
+    at, looked up when the command runs."""
+    ref = f" --ref {_newest_release_ref(install.source)}" if install.pinned else ""
+    return f"{_hermes_for(install.directory)} plugins install {_quoted(install.source)} --force{ref} --yes-deps"
+
+
+def _newest_release_ref(source: str, *, windows: bool | None = None) -> str:
+    """Shell text that becomes the newest release's full commit SHA when the
+    command runs (``--ref`` takes nothing else): PowerShell on Windows, a
+    POSIX shell elsewhere."""
+    windows = os.name == "nt" if windows is None else windows
+    lookup = f"git ls-remote {_quoted(source)} refs/heads/{RELEASE_BRANCH}"
+    if windows:
+        return f'$(({lookup}).Split("`t")[0])'
+    return f'"$({lookup} | cut -f1)"'
+
+
+def git_install_phrase(install: GitInstall | None) -> str:
+    """What ``doctor`` says about where a directory plugin came from, in the
+    parentheses after its path."""
+    if install is None:
+        return "a git clone or a copy left there, not a PyPI release"
+    if install.pinned:
+        at = f" at {install.revision[:8]}" if len(install.revision) == 40 else ""
+        return (
+            f"a git install pinned with --ref{at}, not a PyPI release; `hermes plugins update` does not "
+            f"move a pin: `{newest_release_command(install)}` installs the newest release"
+        )
+    if install.branch == RELEASE_BRANCH:
+        return (
+            f"a git install that follows the {RELEASE_BRANCH} branch, AgentChat's releases; "
+            f"`{_hermes_for(install.directory)} plugins update {install.directory.name}` brings the newest"
+        )
+    if install.branch is not None:
+        return f"a git install that follows the {install.branch} branch, not a PyPI release"
+    return "a git install, not a PyPI release"
+
+
+def git_install_warning(install: GitInstall | None) -> str | None:
+    """``doctor``'s warning for a copy that follows ``main``: an install made
+    while ``main`` was the repository's default branch keeps pulling it."""
+    if install is None or install.pinned or install.branch != _WORK_BRANCH:
+        return None
+    return (
+        f"this copy follows the {_WORK_BRANCH} branch: changes merged between AgentChat's releases, "
+        f"before they are released. To follow the releases (the {RELEASE_BRANCH} branch): "
+        f"`{newest_release_command(install)}`, then restart the gateway (`hermes gateway restart`); "
+        "the key, the settings and the Allow stay"
+    )
+
+
+def _hermes_for(directory: Path) -> str:
+    """``hermes``, or ``hermes -p <profile>`` for the profile whose
+    ``plugins/`` holds ``directory``."""
     from .profile_scope import profile_label
 
     label = profile_label(directory.parent.parent)
-    flag = "" if label == "default" else f" -p {label}"
-    record = _install_record(directory)
-    if record.get("pinned") is True:
-        source = record.get("source")
-        source = source if isinstance(source, str) and source else _REPO_URL
-        return (
-            f"hermes{flag} plugins install {_quoted(source)} --force "
-            "--ref <release SHA> --yes-deps"
-        )
-    return f"hermes{flag} plugins update {directory.name}"
+    return "hermes" if label == "default" else f"hermes -p {label}"
+
+
+def _catalog_name(record: dict[str, Any]) -> str | None:
+    """The catalog entry an install record names (its ``catalog`` block, or
+    the top-level ``catalog_name`` of earlier Hermes), or ``None``."""
+    block = record.get("catalog")
+    name = block.get("name") if isinstance(block, dict) else record.get("catalog_name")
+    return name if isinstance(name, str) and name else None
 
 
 def _quoted(arg: str, *, always: bool = False) -> str:

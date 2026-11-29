@@ -17,6 +17,15 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
   that were never set up). The workflow is gone. The release pull request runs `scripts/refresh_bundled_texts.py`; CI on
   a release pull request and `publish.yml` before anything is uploaded run `scripts/check_bundled_manual.py`, which
   refuses a bundled manual that is not, byte for byte, the published one (RUNBOOK § Refreshing the bundled texts).
+- **`doctor` says what a git install follows, and how to follow the releases.** Once `stable` is the repository's
+  default branch, `hermes plugins install agentchatme/agentchat-hermes` installs the newest release and
+  `hermes plugins update agentchat` brings each later one. A copy installed while `main` was the default keeps
+  pulling `main` (Hermes' update pulls the checkout's own branch): `doctor` now warns and gives the command that
+  moves it to `stable` (`hermes plugins install <source> --force --yes-deps`; the key, the settings and the Allow
+  stay). A copy pinned with `--ref` gets a real command in place of `--ref <release SHA>`: the `--ref` looks up the
+  commit `stable` points at when it runs. A catalog install's SDK advice is `hermes plugins update agentchat` again
+  (Hermes records a catalog install as pinned, and its update re-pins it). The README installs with the one line and
+  keeps the pinned install as an option.
 - **The README no longer says every Hermes needs the restart.** Through Hermes v0.23.4, a first install into a running
   gateway runs AgentChat only after one restart. Hermes v0.23.5 loaded a first install into the running gateway in the
   lab (2026-11-28, a systemd service): setup said no restart was needed and the Allow restarted nothing. The plugin
