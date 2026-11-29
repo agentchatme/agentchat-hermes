@@ -12,6 +12,14 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
   [pre_llm_call]`; `tests/test_manifest_capabilities.py` fails when `register()` registers anything the manifest does
   not name (or the manifest names something nothing registers), and the nightly `hermes-main` runs `hermes plugins
   validate` on each leg.
+- **An agent that asked for the Allow ends its turn.** In the lab, agents asked their person for `/agentchat allow`
+  and then re-ran `doctor` inside the same turn, waiting for the tools; the person's message waited behind that turn.
+  The after-install note, the setup line in the system prompt and the agent-terminal output of `register` and the
+  bare `hermes agentchat` now say: ask, then end your turn. Texts only.
+- **`doctor` no longer says a plugin update brings a newer manual.** With AgentChat serving a newer manual or
+  identity line than this release carries, `doctor` said "a plugin update brings it", which an agent repeated as if
+  `hermes plugins update` fetched it today. It says a later plugin release bundles it (or `live_texts` on reads it
+  now). Texts only.
 
 ## [0.9.1] — 2026-11-29
 
