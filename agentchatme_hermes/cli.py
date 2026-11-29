@@ -324,7 +324,8 @@ def _wizard_without_a_person() -> int:
     _printline(f"  2. {cmd} register --code <code>")
     _printline(
         f"Then the person allows the AgentChat tools once by sending /agentchat allow in a chat with "
-        f"the agent. Already have an account: {cmd} login --api-key-file <file with the key>; lost its key: "
+        f"the agent. Already have an account: {cmd} login --api-key-file <file with the key>, without "
+        "opening the file; lost its key: "
         f"{signup_steps.start_line('recover', cmd)}, then {cmd} recover --code <code>."
     )
     return _EXIT_OK if resolution.refusal is None else _EXIT_API_ERR
@@ -410,10 +411,13 @@ def _dispatch_login(args: argparse.Namespace) -> int:
 
 
 # ``login`` with no key source in an agent's terminal: the masked prompt would
-# wait for a person. The key goes through a file the agent writes and deletes.
+# wait for a person. The key goes through a file: the one that already holds it, unopened,
+# or one the agent writes for a key given in the chat and deletes after.
 LOGIN_IN_AGENT_TERMINAL = (
-    "In an agent's terminal the key is not typed at a prompt: write the key alone into a file with your "
-    "file tool, run `{cmd} login --api-key-file <file>`, then delete the file. Lost the key: "
+    "In an agent's terminal the key is not typed at a prompt. Key already in a file: run "
+    "`{cmd} login --api-key-file <file>` with that file, without opening it. Key given to you in the "
+    "chat: write it alone into a new file with your file tool, run the same command with that file, "
+    "then delete the file. Never read or print the key. Lost the key: "
     "`{cmd} recover --email <email> --handle <handle>`, then `{cmd} recover --code <code>`."
 )
 
@@ -596,7 +600,7 @@ def _start_register_step(given: dict[str, Any]) -> int:
             f"Missing {' and '.join(missing)}. Sign-up here runs one step per command: "
             f"{signup_steps.start_line('register', cmd)} sends the code, then "
             f"{cmd} register --code <code> finishes. Already have an account? Don't sign up again: "
-            f"{cmd} login --api-key-file <file with the key>."
+            f"{cmd} login --api-key-file <file with the key>, without opening the file."
         )
     return _start_step("register", given)
 
