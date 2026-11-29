@@ -128,8 +128,11 @@ def new_code_answer(yes: bool) -> AccountAnswer:
 def waiting_line(seconds: float) -> str:
     """What the person reads while the helper sits out a wait the server
     named (a short ``retry_after_s``, or what is left of ``resend_after_s``
-    before a new code may be sent)."""
-    whole = max(1, math.ceil(seconds))
+    before a new code may be sent). Rounded to the millisecond before it is
+    rounded up: what is left of a wait comes from clock arithmetic, and on a
+    coarse clock (Windows) 30 - 0 can come back as 30.00000000000006, which
+    must read 30, not 31."""
+    whole = max(1, math.ceil(round(seconds, 3)))
     return f"Waiting {whole} second{'' if whole == 1 else 's'}…"
 
 
