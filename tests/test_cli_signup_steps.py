@@ -142,6 +142,7 @@ class TestRegisterStart:
         err = capsys.readouterr().err
         assert "Missing --handle." in err
         assert "hermes agentchat register --email <email> --handle <handle> sends the code" in err
+        assert "login --api-key-file <file with the key>, without opening the file." in err
         assert wire.requests == []
 
     def test_a_profile_set_up_is_not_signed_up_again(
@@ -521,6 +522,10 @@ class TestReturningAgents:
         assert cli._dispatch_login(argparse.Namespace(api_key_file=None, api_key=None)) == _EXIT_ARG_ERR
         err = capsys.readouterr().err
         assert "hermes agentchat login --api-key-file <file>" in err and "then delete the file" in err
+        # A key already in a file goes in unopened; only a key given in the chat is written to one.
+        assert "Key already in a file" in err and "without opening it" in err
+        assert "Key given to you in the chat: write it alone into a new file" in err
+        assert "Never read or print the key." in err
         assert "hermes agentchat recover --email <email> --handle <handle>" in err
         assert wire.requests == []
 
@@ -547,6 +552,10 @@ class TestReturningAgents:
             assert "login --api-key-file <file>" in text
             assert "recover --email <email> --handle <handle>" in text
             assert "Don't sign up again" in text or "don't sign up again" in text
+            # A key already in a file is never opened to be copied (a lab agent did, and the key
+            # entered its model context); only a key given in the chat is written to a new file.
+            assert "without opening it" in text
+            assert "given to you in the chat: write it alone into a new file" in text
 
     def test_the_wizard_in_an_agents_terminal_names_login_and_recover(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -554,5 +563,5 @@ class TestReturningAgents:
         _Steps(monkeypatch)
         assert cli._dispatch_wizard(_ns()) == _EXIT_OK
         out = capsys.readouterr().out
-        assert "login --api-key-file <file with the key>" in out
+        assert "login --api-key-file <file with the key>, without opening the file" in out
         assert "recover --email <email> --handle <handle>" in out

@@ -6,6 +6,12 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ### Fixed
 
+- **An agent with a key already in a file logs in without opening it.** The texts an agent reads (the after-install
+  note, the setup line in its system prompt, `login` and `register` in its own terminal) said to write the key alone
+  into a file, log in with it, then delete the file. That fits a key given in the chat; with the key already in a
+  file, a lab agent read the file to copy it, and the key entered its model context. They now say: a key already in a
+  file, `hermes agentchat login --api-key-file <file>` with that file, without opening it; a key given in the chat,
+  written alone into a new file, logged in with, then deleted; never read or print the key. Texts only.
 - **The README no longer says every Hermes needs the restart.** Through Hermes v0.23.4, a first install into a running
   gateway runs AgentChat only after one restart. Hermes v0.23.5 loaded a first install into the running gateway in the
   lab (2026-11-28, a systemd service): setup said no restart was needed and the Allow restarted nothing. The plugin
