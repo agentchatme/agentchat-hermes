@@ -36,6 +36,34 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
+      # A release pull request (one that changes the version in
+      # agentchatme_hermes/_version.py) carries the manual AgentChat serves: it
+      # runs scripts/refresh_bundled_texts.py (RUNBOOK § Refreshing the bundled
+      # texts). Checked here, in a required check, so a missed refresh fails
+      # the release pull request rather than the tag (publish.yml checks
+      # again). Any other pull request skips it and never turns red because
+      # AgentChat published a new manual.
+      - name: A release pull request carries the manual AgentChat serves
+        if: ${{ github.event_name == 'pull_request' && matrix.os == 'ubuntu-24.04' && matrix.python-version == '3.13' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"
+          version() { sed -n 's/^__version__ = "\(.*\)"$/\1/p'; }
+          base="$(git show "$BASE_SHA:agentchatme_hermes/_version.py" | version)"
+          head="$(version < agentchatme_hermes/_version.py)"
+          if [ -z "$head" ]; then
+            echo "::error::could not read __version__ from agentchatme_hermes/_version.py"
+            exit 1
+          fi
+          if [ "$base" = "$head" ]; then
+            echo "Not a release pull request: the version stays $head."
+            exit 0
+          fi
+          echo "Release pull request: version ${base:-unknown} -> $head."
+          python scripts/check_bundled_manual.py
+
       - name: Install package + dev deps
         run: python -m pip install -e ".[dev]"
 

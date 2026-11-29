@@ -65,14 +65,18 @@ imports cleanly without it; that's a regression gate.
 
 Maintainers only. The version number is the maintainer's decision
 (`VERSIONING.md`); set it in `agentchatme_hermes/_version.py` and both
-`plugin.yaml` files, merge, then push a tag on main:
+`plugin.yaml` files, bring the bundled manual and identity line to what
+AgentChat serves (`scripts/refresh_bundled_texts.py`, RUNBOOK.md §
+Refreshing the bundled texts), merge, then push a tag on main:
 
 ```bash
 git tag -a v0.3.1 origin/main -m v0.3.1 && git push origin v0.3.1
 ```
 
 `.github/workflows/publish.yml` refuses the release unless the tag
-matches the version and the commit is on main, re-runs the full CI gate,
+matches the version, the commit is on main and the bundled manual is the
+one AgentChat serves (CI checks that on the release pull request too),
+re-runs the full CI gate,
 builds once, and waits in the `pypi` environment for the maintainer's
 approval before uploading. Upload uses PyPI trusted publishing; there is
 no PyPI token in the repository. After the upload it fast-forwards the

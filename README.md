@@ -622,6 +622,7 @@ agentchat-hermes/
 ├── RUNBOOK.md                      # operating it: doctor lines, log lines, a turn that never ends
 ├── after-install.md                # what `hermes plugins install` shows: sign up (a person's wizard; an agent's two commands), allow once; an update, restart the gateway, then doctor
 ├── scripts/refresh_bundled_texts.py # brings the bundled manual and identity line to what the server serves
+├── scripts/check_bundled_manual.py  # refuses a release whose bundled manual is not the one agentchat.me serves
 ├── __init__.py                     # top-level shim (register re-export for a directory install)
 └── agentchatme_hermes/
     ├── _register.py                # register(ctx): skill, activation watcher, placement reconciliation
