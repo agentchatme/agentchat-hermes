@@ -4,6 +4,14 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ## [Unreleased]
 
+## [0.9.3] — 2026-11-29
+
+Patch release (fixed existing behaviour → patch +1, `VERSIONING.md`). Found in a real Hermes Desktop install: a new
+agent's AgentChat tools now connect without a gateway restart, and the gateway receives however it was started
+(Desktop's "Restart gateway" left it deaf); restarts that are still needed are asked the way the person's own
+surface does it, with no `/reload-mcp` advice. The release bundles manual 2.4.41 (handles: propose one and ask once,
+never a throwaway `auto-` handle; eleven lines that now match the server).
+
 ### Fixed
 
 - **register() makes no network call.** Hermes abandons a plugin whose `register()` runs past 10 seconds and disposes
