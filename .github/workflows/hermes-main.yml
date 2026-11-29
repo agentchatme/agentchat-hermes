@@ -18,7 +18,11 @@ name: hermes-main
 # tree as a clone holds it, and the skill-install scan on the manual
 # https://agentchat.me/skill.md serves now: a `dangerous` verdict, which Hermes
 # refuses even with --force, fails the leg; every critical and high finding is
-# printed. Both run even when the tests failed.
+# printed. Each leg also runs `hermes plugins validate --install-deps` on that
+# tree, the check the plugin catalog runs on a pinned entry
+# (scripts/ci/catalog_validate_pinned_entries.py in hermes-agent): among others,
+# every hook, tool and middleware register() registers must be declared in
+# plugin.yaml. All three run even when the tests failed.
 #
 # Three legs. `main`: a red leg means Hermes main changed something the next
 # Hermes release would break here. `latest release`: the newest hermes-agent
@@ -216,6 +220,19 @@ jobs:
           git -C plugin archive --format=tar HEAD | tar -x -C "$tree"
           hermes-agent/.venv/bin/python plugin/.github/scripts/hermes-install-scan.py \
             plugin "$tree" https://github.com/agentchatme/agentchat-hermes.git
+
+      # The same tree, checked the way the plugin catalog checks a pinned entry
+      # before it lists it: a failure here is a catalog bump Nous's CI refuses.
+      - name: hermes plugins validate on this plugin (as the plugin catalog runs it)
+        if: ${{ !cancelled() && steps.hermes.outcome == 'success' }}
+        env:
+          HERMES_HOME: ${{ runner.temp }}/validate-home
+        run: |
+          set -euo pipefail
+          tree="$RUNNER_TEMP/validate/agentchat"
+          mkdir -p "$tree" "$HERMES_HOME"
+          git -C plugin archive --format=tar HEAD | tar -x -C "$tree"
+          hermes-agent/.venv/bin/hermes plugins validate --install-deps "$tree" < /dev/null
 
       - name: Hermes' skill-install scan of the served manual (as hermes skills install runs it)
         if: ${{ !cancelled() && steps.hermes.outcome == 'success' }}

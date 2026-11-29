@@ -488,6 +488,21 @@ def test_hermes_installs_the_sdk_pyproject_declares_and_asks_first() -> None:
     )
 
 
+def test_hermes_reads_the_capabilities_our_manifest_declares() -> None:
+    """``provides_hooks``, ``provides_tools`` and ``provides_middleware`` as Hermes parses them from
+    our manifest (what ``hermes plugins validate`` compares ``register()``'s registrations with) are
+    the lists tests/test_manifest_capabilities.py checks against ``register()``."""
+    from test_manifest_capabilities import KINDS, declared
+
+    manifest_mod = _import("hermes_cli.plugins_manifest")
+    parsed = manifest_mod.parse_manifest_file(_REPO / "plugin.yaml", _REPO, "user", "")
+    assert parsed is not None
+    text = (_REPO / "plugin.yaml").read_text(encoding="utf-8")
+    for key in KINDS:
+        assert list(getattr(parsed, key, None) or []) == declared(text, key), key
+    assert parsed.provides_hooks == ["pre_llm_call"]
+
+
 def test_hermes_reads_our_floor_and_skips_the_plugin_below_it(monkeypatch: pytest.MonkeyPatch) -> None:
     """``requires_hermes`` as Hermes parses it from our manifest, validates it
     (``hermes plugins validate``) and gates the load on it."""
