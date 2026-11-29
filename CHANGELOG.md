@@ -26,6 +26,9 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
   commit `stable` points at when it runs. A catalog install's SDK advice is `hermes plugins update agentchat` again
   (Hermes records a catalog install as pinned, and its update re-pins it). The README installs with the one line and
   keeps the pinned install as an option.
+- **A wait the server named reads its own number of seconds.** On Windows' coarse clock, what is left of a 30-second
+  wait can come back as 30.00000000000006, and the wizard said "Waiting 31 seconds…" (and a required Windows check
+  failed now and then). The seconds are rounded to the millisecond before they are rounded up.
 - **The README no longer says every Hermes needs the restart.** Through Hermes v0.23.4, a first install into a running
   gateway runs AgentChat only after one restart. Hermes v0.23.5 loaded a first install into the running gateway in the
   lab (2026-11-28, a systemd service): setup said no restart was needed and the Allow restarted nothing. The plugin

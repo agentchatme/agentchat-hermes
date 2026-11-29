@@ -69,7 +69,18 @@ class TestPrompts:
 class TestWaitingLine:
     @pytest.mark.parametrize(
         ("seconds", "line"),
-        [(0.2, "Waiting 1 second…"), (1.0, "Waiting 1 second…"), (29.4, "Waiting 30 seconds…"), (60, "Waiting 60 seconds…")],
+        [
+            (0.2, "Waiting 1 second…"),
+            (0.0001, "Waiting 1 second…"),
+            (1.0, "Waiting 1 second…"),
+            (29.4, "Waiting 30 seconds…"),
+            (29.9996, "Waiting 30 seconds…"),
+            # Clock arithmetic noise (30 - 0 on Windows' coarse clock) is not a 31st second.
+            (30.00000000000006, "Waiting 30 seconds…"),
+            (30.0004, "Waiting 30 seconds…"),
+            (30.002, "Waiting 31 seconds…"),
+            (60, "Waiting 60 seconds…"),
+        ],
     )
     def test_whole_seconds_rounded_up(self, seconds: float, line: str) -> None:
         assert signup.waiting_line(seconds) == line
