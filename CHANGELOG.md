@@ -6,6 +6,21 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ### Fixed
 
+- **register() makes no network call.** Hermes abandons a plugin whose `register()` runs past 10 seconds and disposes
+  its registrations; the plugin's first attempt (`GET /v1/agents/me` with the SDK's 30 s × retries) ran inside it, so
+  a gateway that started while AgentChat answered slowly or dropped packets was closed for good: no socket, no retry,
+  until a restart. The first attempt now runs on the activation thread at once (`register()` waits for it at most 3
+  s), a CLI process tries once, and a gateway retries — while AgentChat cannot be reached, at most a minute apart, said
+  once per outage and closed by "AgentChat answers again".
+- **A role change never leaves a runtime of the wrong role** (review). A promotion or demotion bumps a role epoch: a
+  runtime an attempt started in the previous role is refused and stopped, and the current role's attempt and retry
+  loop run; promotion and demotion also stop the watcher's own runtime. A stopped runtime is never handed back by the
+  registry, and the retry loop is started under a lock.
+- **The restart is the host gateway's** under Hermes' default multiplexing: `hermes gateway restart` for every profile
+  the host serves (`hermes -p NAME gateway restart` there only re-serves the profile and reloads no plugin); only a
+  profile with `gateway.standalone: true` is told `hermes -p NAME gateway restart` (Hermes' `profile_is_standalone`).
+- **A gateway record from another pid namespace** (a container on the same volume) says nothing about this process.
+
 - **A gateway whose first start failed still becomes the leader** (review of the role rule). A gateway's first attempt
   runs before Hermes names it, as a CLI follower; when that start failed (no network at boot, a DNS or server error),
   the never-started runtime stayed registered and came back to the promoted gateway, which then never opened a socket.

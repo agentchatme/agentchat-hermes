@@ -265,6 +265,11 @@ class Runtime:
         return self._state_dir
 
     @property
+    def stopped(self) -> bool:
+        """``stop()`` was called (it never starts again)."""
+        return self._stopped
+
+    @property
     def started(self) -> bool:
         """``start()`` succeeded and ``stop()`` was not called."""
         return self._started and not self._stopped
@@ -737,7 +742,8 @@ def get_runtime(
     key = _key_for(config)
     with _registry_lock:
         existing = _runtimes.get(key)
-        if existing is None:
+        if existing is None or existing.stopped:
+            # A stopped runtime is as good as none: it never comes back.
             existing = Runtime(config, gateway_mode=gateway_mode, host_llm=host_llm, scope=scope)
             _runtimes[key] = existing
         elif existing.gateway_mode_requested != gateway_mode and not existing.started:

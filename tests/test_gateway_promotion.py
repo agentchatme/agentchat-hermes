@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -286,3 +288,188 @@ def test_a_start_time_this_process_cannot_read_is_not_me(home: Path, monkeypatch
     monkeypatch.setattr(leader_lock, "_own_start_time", lambda pid: None)
     _record(home, start_time=12345)
     assert leader_lock.gateway_record_role() == "unknown", "fail closed"
+
+
+
+# ─── review of #84: role changes racing an attempt, register() without network ─
+
+class _Blocking:
+    """get_me blocks until ``go`` is set, then answers (or raises when ``fail``)."""
+
+    def __init__(self, entered: threading.Event, go: threading.Event, fail: bool = False) -> None:
+        self.entered, self.go, self.fail = entered, go, fail
+
+    def get_me(self) -> dict[str, Any]:
+        self.entered.set()
+        assert self.go.wait(10)
+        if self.fail:
+            raise ConnectionError("network not up yet")
+        return {"handle": "ops"}
+
+    def close(self) -> None:
+        pass
+
+
+class _Fast:
+    def get_me(self) -> dict[str, Any]:
+        return {"handle": "ops"}
+
+    def close(self) -> None:
+        pass
+
+
+
+class _Fast:
+    def get_me(self) -> dict[str, Any]:
+        return {"handle": "ops"}
+
+    def close(self) -> None:
+        pass
+
+
+def _setup_with(monkeypatch: pytest.MonkeyPatch, tmp_path: Any, client_factory: Any) -> tuple[Any, list[bool]]:
+    home, leaders = _setup(monkeypatch, tmp_path, fails=[])
+    monkeypatch.setattr(runtime_mod.Runtime, "_build_sync_client", lambda self: client_factory())
+    return home, leaders
+
+
+def test_R1_promote_while_a_cli_start_is_in_flight(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    """A CLI-mode attempt is in get_me when the role thread promotes; get_me then answers."""
+    entered, go = threading.Event(), threading.Event()
+    calls = {"n": 0}
+
+    def factory() -> Any:
+        calls["n"] += 1
+        return _Blocking(entered, go) if calls["n"] == 1 else _Fast()
+
+    home, _leaders = _setup_with(monkeypatch, tmp_path, factory)
+    loops: list[bool] = []
+    try:
+        watcher = _register.ActivationWatcher(hermes_home=home, profile="default", gateway_mode=False)
+        monkeypatch.setattr(watcher, "start", lambda: loops.append(True))
+        cli = threading.Thread(target=watcher.attempt)
+        cli.start()
+        assert entered.wait(5)
+        promo = threading.Thread(target=watcher.promote_to_gateway)
+        promo.start()
+        time.sleep(0.3)
+        go.set()
+        cli.join(5)
+        promo.join(5)
+        rt = watcher.runtime
+        assert rt is not None and rt.is_leader, "promoted gateway holds no socket and runs no retry loop"
+    finally:
+        runtime_mod.reset_for_tests()
+
+
+def test_R2_demote_between_get_runtime_and_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    """A gateway-mode attempt got its runtime from the registry; the role thread demotes before start()."""
+    home, _leaders = _setup_with(monkeypatch, tmp_path, _Fast)
+    got, go = threading.Event(), threading.Event()
+    real_get = runtime_mod.get_runtime
+
+    def get_runtime(*a: Any, **k: Any) -> Any:
+        rt = real_get(*a, **k)
+        got.set()
+        assert go.wait(5)
+        return rt
+
+    monkeypatch.setattr(runtime_mod, "get_runtime", get_runtime)
+    try:
+        watcher = _register.ActivationWatcher(hermes_home=home, profile="default", gateway_mode=True)
+        attempt = threading.Thread(target=watcher.attempt)
+        attempt.start()
+        assert got.wait(5)
+        assert watcher.demote_to_follower() is True
+        go.set()
+        attempt.join(5)
+        rt = watcher.runtime
+        assert not (rt is not None and rt.is_leader), "a demoted process holds the socket, outside the registry"
+    finally:
+        if watcher.runtime is not None:
+            watcher.runtime.stop()
+        runtime_mod.reset_for_tests()
+
+
+def test_R3_demote_while_a_gateway_start_is_in_flight(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    """The long window: demotion while start() is in get_me (holding the runtime's lock)."""
+    entered, go = threading.Event(), threading.Event()
+    home, _leaders = _setup_with(monkeypatch, tmp_path, lambda: _Blocking(entered, go))
+    try:
+        watcher = _register.ActivationWatcher(hermes_home=home, profile="default", gateway_mode=True)
+        attempt = threading.Thread(target=watcher.attempt)
+        attempt.start()
+        assert entered.wait(5)
+        demote = threading.Thread(target=watcher.demote_to_follower)
+        demote.start()
+        time.sleep(0.3)
+        go.set()
+        attempt.join(5)
+        demote.join(5)
+        rt = watcher.runtime
+        assert not (rt is not None and rt.is_leader)
+    finally:
+        runtime_mod.reset_for_tests()
+
+
+def test_register_makes_no_network_call(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    """Hermes abandons a register() past 10 s and disposes its registrations (the
+    watcher closes, deaf for the process's life). With AgentChat answering only
+    after a while, register() returns within its budget and the activation thread
+    starts AgentChat when the answer comes."""
+    entered, go = threading.Event(), threading.Event()
+    home, _leaders = _setup_with(monkeypatch, tmp_path, lambda: _Blocking(entered, go))
+    monkeypatch.setattr(_register, "FIRST_ATTEMPT_WAIT_S", 0.2)
+    monkeypatch.setattr(_register, "resolve_hermes_home", lambda: home)
+    watchers: list[Any] = []
+    monkeypatch.setattr(_register, "_close_on_unload", lambda ctx, watcher: watchers.append(watcher))
+    monkeypatch.setattr(_register, "watch_role", lambda watcher: None)
+    ctx = SimpleNamespace(
+        register_cli_command=lambda *a, **k: None, register_skill=lambda *a, **k: None, get_config=lambda k, d=None: d
+    )
+    try:
+        started = time.monotonic()
+        _register.register(ctx)
+        assert time.monotonic() - started < 2.0, "register() did not wait on the network"
+        (watcher,) = watchers
+        assert entered.wait(5) and watcher.runtime is None
+        go.set()
+        assert watcher.first_attempt_done.wait(5) and watcher.runtime is not None
+        watcher.close()
+    finally:
+        runtime_mod.reset_for_tests()
+
+
+def test_an_unreachable_agentchat_is_retried_at_most_a_minute_apart(tmp_path: Any) -> None:
+    home = tmp_path / ".hermes"
+    watcher = _register.ActivationWatcher(hermes_home=home, profile="default", gateway_mode=True)
+    watcher._failures = 8
+    _register._last_start_failure[_register.hermes_home_key(home)] = "unreachable"
+    try:
+        assert watcher.next_delay() == _register.UNREACHABLE_RETRY_MAX_S
+    finally:
+        _register._last_start_failure.pop(_register.hermes_home_key(home), None)
+    assert watcher.next_delay() == _register.ACTIVATION_RETRY_MAX_S
+    watcher.close()
+
+
+def test_a_stopped_runtime_is_never_handed_back(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    _home, _leaders = _setup_with(monkeypatch, tmp_path, _Fast)
+    try:
+        cfg = _register.load_config(hermes_home=None)
+        first = runtime_mod.get_runtime(cfg, gateway_mode=False)
+        first.start()
+        first.stop()
+        assert runtime_mod.get_runtime(cfg, gateway_mode=False) is not first
+    finally:
+        runtime_mod.reset_for_tests()
+
+
+def test_a_record_from_another_pid_namespace_says_nothing(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hermes' docker-compose runs the gateway and the dashboard in containers on one volume:
+    the same pid in another namespace is not this process."""
+    monkeypatch.setattr(leader_lock, "_own_pid_namespace", lambda: "pid:[4026531836]")
+    _record(home, pidns="pid:[4026532999]")
+    assert leader_lock.gateway_record_role() == "unknown"
+    _record(home, pidns="pid:[4026531836]")
+    assert leader_lock.gateway_record_role() == "me"

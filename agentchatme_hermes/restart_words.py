@@ -70,16 +70,37 @@ def kind_of(surface: str | None) -> Kind:
 
 
 def command(home: Path | None = None) -> str:
-    """``hermes gateway restart`` for the profile (``hermes -p NAME gateway
-    restart`` for a named one). ``home`` defaults to the profile the caller runs
-    for (Hermes' ``get_hermes_home``), so every caller names the right one."""
+    """The restart that reloads this profile's plugins. Under Hermes' default
+    multiplexing one host gateway serves every profile, and ``hermes -p NAME
+    gateway restart`` only unserves and re-serves the profile (no plugin
+    reload: ``hermes_cli/gateway_profile_lifecycle.py``), so it is ``hermes
+    gateway restart`` — the host's. Only a profile that opted out of the host
+    (``gateway.standalone: true``, Hermes' ``profile_is_standalone``) runs its
+    own gateway: ``hermes -p NAME gateway restart``. ``home`` defaults to the
+    profile the caller runs for (Hermes' ``get_hermes_home``)."""
     from .profile_scope import profile_label, resolve_hermes_home
 
     try:
-        label = profile_label(home if home is not None else resolve_hermes_home())
+        where = home if home is not None else resolve_hermes_home()
+        label = profile_label(where)
     except Exception:
-        label = "default"
-    return "hermes gateway restart" if label == "default" else f"hermes -p {label} gateway restart"
+        return "hermes gateway restart"
+    if label == "default" or not _standalone(where):
+        return "hermes gateway restart"
+    return f"hermes -p {label} gateway restart"
+
+
+def _standalone(home: Path) -> bool:
+    """Hermes' own answer (``hermes_cli.profiles.profile_is_standalone``); a Hermes
+    without it serves every profile from the host gateway."""
+    try:
+        from hermes_cli.profiles import profile_is_standalone
+    except Exception:
+        return False
+    try:
+        return bool(profile_is_standalone(home))
+    except Exception:
+        return False
 
 
 def how(surface: str | None = None, *, home: Path | None = None) -> str:

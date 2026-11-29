@@ -1006,18 +1006,24 @@ class TestActivationWatcher:
         _register.register(_ctx())
         assert len(started) == 1
 
-    def test_cli_process_without_key_does_not_start_a_watcher(
+    def test_cli_process_without_key_tries_once_and_keeps_no_retry_loop(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
+        """register() makes no network call: the first attempt runs on the
+        activation thread. A CLI process tries once; only a gateway retries."""
         from agentchatme_hermes import _register
 
-        started: list[Any] = []
-        monkeypatch.setattr(_register.ActivationWatcher, "start", lambda self: started.append(self))
+        watchers: list[Any] = []
+        monkeypatch.setattr(_register, "_close_on_unload", lambda ctx, watcher: watchers.append(watcher))
         monkeypatch.setattr(_register, "resolve_hermes_home", lambda: tmp_path / ".hermes")
         monkeypatch.setattr(_register, "load_config", lambda *, hermes_home=None: None)
         monkeypatch.setattr(sys, "argv", ["hermes", "chat"])
         _register.register(_ctx())
-        assert started == []
+        (watcher,) = watchers
+        assert watcher.first_attempt_done.wait(5)
+        assert watcher._thread is not None
+        watcher._thread.join(5)
+        assert not watcher._thread.is_alive(), "no retry loop in a CLI process"
 
 
 class TestActivationInTheProfilesScope:

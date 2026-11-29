@@ -682,7 +682,7 @@ def test_hermes_unload_stops_our_runtime(tmp_path: Path) -> None:
     ctx = plugins.PluginContext(manifest, manager)
     watcher = ActivationWatcher(hermes_home=tmp_path, profile="default", gateway_mode=True)
     runtime = SimpleNamespace(stop=MagicMock())
-    assert watcher._adopt(runtime)  # type: ignore[arg-type]
+    assert watcher._adopt(runtime) == "kept"  # type: ignore[arg-type]
     _close_on_unload(ctx, watcher)
     runtime.stop.assert_not_called()
     assert manager.unload("agentchat") is True
