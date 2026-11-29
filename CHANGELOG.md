@@ -6,6 +6,16 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ### Fixed
 
+- **A gateway whose first start failed still becomes the leader** (review of the role rule). A gateway's first attempt
+  runs before Hermes names it, as a CLI follower; when that start failed (no network at boot, a DNS or server error),
+  the never-started runtime stayed registered and came back to the promoted gateway, which then never opened a socket.
+  A runtime that fails to start now leaves the registry, one that never started is rebuilt in the role asked for, and
+  a promotion or demotion drops the profile's runtimes; a retry loop that ended runs again. The role reader follows
+  Hermes: start times compared within Hermes' drift tolerance, never a demotion on the same pid, another gateway only
+  when its pid is alive, not `me` when the record has a start time this process cannot read, and Hermes' runtime
+  status record when `gateway.pid` was unlinked. A promoted gateway places the manual (live_texts on). The restart
+  command names a profile called `agentchat` correctly, and every restart line names the caller's profile.
+
 - **Reading the key again touches Hermes only when the tools are stuck** (review of the previous fix). The re-read
   resets Hermes' record of the profile's sources only when `AGENTCHAT_API_KEY` does not already resolve to the saved key
   where the tools read it (a reset drops what other sources supplied, and a vault failing during the re-read would

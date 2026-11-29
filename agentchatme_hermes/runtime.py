@@ -265,6 +265,11 @@ class Runtime:
         return self._state_dir
 
     @property
+    def started(self) -> bool:
+        """``start()`` succeeded and ``stop()`` was not called."""
+        return self._started and not self._stopped
+
+    @property
     def gateway_mode_requested(self) -> bool:
         """What the constructor was asked for — not the resolved mode."""
         return self._gateway_mode_requested
@@ -735,6 +740,12 @@ def get_runtime(
         if existing is None:
             existing = Runtime(config, gateway_mode=gateway_mode, host_llm=host_llm, scope=scope)
             _runtimes[key] = existing
+        elif existing.gateway_mode_requested != gateway_mode and not existing.started:
+            # Never started (a failed first start): built for the other role,
+            # it is replaced, so a promoted gateway never gets a CLI runtime
+            # back (or a demoted process a gateway one).
+            existing = Runtime(config, gateway_mode=gateway_mode, host_llm=host_llm, scope=scope)
+            _runtimes[key] = existing
         elif existing.gateway_mode_requested != gateway_mode:
             logger.warning(
                 "agentchat runtime: get_runtime(gateway_mode=%s) for an "
@@ -781,6 +792,22 @@ def forget_runtime(runtime: Runtime) -> bool:
                 del _runtimes[key]
                 return True
     return False
+
+
+def forget_runtimes_for_home(home: Path) -> int:
+    """Stop and drop every runtime registered for the profile at ``home`` (a
+    role change: promoted to the gateway, or demoted from it). Returns how many."""
+    want = hermes_home_key(home)
+    with _registry_lock:
+        dropped = [(k, r) for k, r in _runtimes.items() if hermes_home_key(r.hermes_home) == want]
+        for k, _r in dropped:
+            del _runtimes[k]
+    for _k, runtime in dropped:
+        try:
+            runtime.stop()
+        except Exception:
+            logger.exception("agentchat runtime: stopping a runtime for a role change raised")
+    return len(dropped)
 
 
 def registered_runtimes() -> list[Runtime]:

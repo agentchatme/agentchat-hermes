@@ -1794,27 +1794,47 @@ def test_the_chat_surface_is_hermes_public_answer() -> None:
     assert restart_words.kind_of("") == "unknown"
 
 
-def test_hermes_gateway_record_names_the_process_that_runs_the_gateway(
-    _hermes_home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``leader_lock.named_by_gateway_record`` reads the record Hermes writes for
-    the gateway process (``gateway.status``): its pid, kind and start time as
-    Hermes computes them, so the process Hermes names is a leader candidate
-    whatever its argv (a ``gateway restart`` that became the gateway), and a
-    record naming another pid is not."""
+def test_hermes_gateway_record_names_the_process_that_runs_the_gateway(_hermes_home: Path) -> None:
+    """The role is read from the record Hermes itself writes (``gateway.status.write_pid_file``,
+    for real): this process is ``me``; a start time within Hermes' drift tolerance still
+    is, one outside it is a stale record and ``unknown`` (never ``other``: no demotion on
+    the same pid); no record is ``unknown``. A child with ``_HERMES_GATEWAY=1`` sees the
+    record name its live parent: ``other``, never a candidate (October 2026)."""
     import json
+    import subprocess
+    import sys
 
     from agentchatme_hermes import leader_lock
 
     status = _import("gateway.status")
-    record = status._build_pid_record()
-    assert record["pid"] == os.getpid() and record["kind"] == leader_lock.GATEWAY_RECORD_KIND
-    (_hermes_home / leader_lock.GATEWAY_RECORD_FILENAME).write_text(json.dumps(record), encoding="utf-8")
-    assert leader_lock.named_by_gateway_record() is True
-    (_hermes_home / leader_lock.GATEWAY_RECORD_FILENAME).write_text(
-        json.dumps({**record, "pid": os.getpid() + 1}), encoding="utf-8"
-    )
-    assert leader_lock.named_by_gateway_record() is False
+    assert leader_lock.gateway_record_role() == "unknown"
+    status.write_pid_file()
+    try:
+        record_path = _hermes_home / leader_lock.GATEWAY_RECORD_FILENAME
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        assert record["pid"] == os.getpid() and record["kind"] == leader_lock.GATEWAY_RECORD_KIND
+        assert leader_lock.gateway_record_role() == "me" and leader_lock.is_hermes_gateway_process()
+        child = subprocess.run(
+            [sys.executable, "-c",
+             "from agentchatme_hermes import leader_lock; print(leader_lock.gateway_record_role(), "
+             "leader_lock.is_hermes_gateway_process())"],
+            env={**os.environ, "_HERMES_GATEWAY": "1"}, capture_output=True, text=True, timeout=120,
+        )
+        assert child.stdout.split() == ["other", "False"], child.stderr[-500:]
+        if isinstance(record.get("start_time"), int):
+            tolerance = int(getattr(status, "START_TIME_DRIFT_TOLERANCE", 0))
+            for shift, role in ((tolerance, "me"), (tolerance + 1000, "unknown")):
+                record_path.write_text(json.dumps({**record, "start_time": record["start_time"] + shift}), encoding="utf-8")
+                assert leader_lock.gateway_record_role() == role, shift
+        record_path.write_text(json.dumps({**record, "start_time": None}), encoding="utf-8")
+        assert leader_lock.gateway_record_role() == "me"
+        record_path.write_text(json.dumps(record), encoding="utf-8")
+    finally:
+        status.remove_pid_file()
+    assert leader_lock.gateway_record_role() == "unknown"
+    # The fallback for a live gateway whose gateway.pid was unlinked (#110166) uses these.
+    assert callable(status.get_runtime_status_running_pid) and callable(status.read_runtime_status)
+    assert {"expected_home"} <= _params(status.get_runtime_status_running_pid)
 
 
 class _McpStub:
@@ -1899,6 +1919,7 @@ class _McpStub:
     def __exit__(self, *_exc: Any) -> None:
         self.server.shutdown()
         self.server.server_close()
+
 
 
 def _free_port() -> int:

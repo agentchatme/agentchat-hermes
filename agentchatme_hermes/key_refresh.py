@@ -244,8 +244,10 @@ def is_missing_key_cause(error: str | None, failure_class: str | None = None) ->
     Hermes' own class first (``failure_class`` ``missing_credentials``,
     ``tools/mcp_tool_config.py`` ``_require_rendered_remote``, where a status
     row carries it), else its words."""
-    if failure_class is not None:
-        return failure_class == MISSING_CREDENTIALS
+    if failure_class == MISSING_CREDENTIALS:
+        return True
+    # No class, or one of another taxonomy (Hermes' _classify_mcp_failure: transient,
+    # permanent, …): Hermes' own words decide.
     return bool(error) and f"${{{ENV_API_KEY}}}" in str(error) and "not set" in str(error)
 
 

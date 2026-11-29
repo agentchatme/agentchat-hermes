@@ -250,18 +250,71 @@ def _own_start_time(pid: int) -> int | None:
 Role = Literal["me", "other", "unknown"]
 
 
+def _same_incarnation(recorded: object, current: int | None) -> bool | None:
+    """Do a recorded start time and this process's agree? Hermes' own comparator
+    (``gateway.status.start_time_fingerprints_match``: readings drift, so within
+    ``START_TIME_DRIFT_TOLERANCE``), else exact. ``None``: nothing recorded."""
+    if not isinstance(recorded, int) or isinstance(recorded, bool):
+        return None
+    if current is None:
+        return False  # recorded but not readable here: fail closed
+    try:
+        from gateway.status import start_time_fingerprints_match
+    except Exception:
+        return recorded == current
+    try:
+        return bool(start_time_fingerprints_match(recorded, current))
+    except Exception:
+        return False
+
+
+def _pid_alive(pid: int) -> bool:
+    from .ws_health import pid_alive
+
+    try:
+        return bool(pid_alive(pid))
+    except Exception:
+        return False
+
+
+def _state_record_pid(home: Path) -> int | None:
+    """Hermes' runtime status record (``gateway_state.json``), read the way Hermes
+    reads it when ``gateway.pid`` is gone but the gateway lives (#110166:
+    ``gateway.status.get_runtime_status_running_pid``, which proves the pid is a
+    live gateway of ``home``). ``None`` when not readable or not proven."""
+    try:
+        from gateway.status import get_runtime_status_running_pid, read_runtime_status
+    except Exception:
+        return None
+    try:
+        pid = get_runtime_status_running_pid(read_runtime_status(home / "gateway_state.json"), expected_home=home)
+    except Exception:
+        return None
+    return pid if isinstance(pid, int) and not isinstance(pid, bool) else None
+
+
 def gateway_record_role(pid: int | None = None, homes: list[Path] | None = None) -> Role:
-    """What Hermes' gateway record says about ``pid`` (this process): ``me``
-    (it names this pid, kind ``hermes-gateway``, and a start time, if any,
-    that is this process's), ``other`` (a readable gateway record names
-    another process), ``unknown`` (no readable record: none written yet, one
-    being rewritten). A start time that differs from this process's (a stale
-    record whose pid was reused) is ``other``. Read only; never raises."""
+    """What Hermes' gateway record says about ``pid`` (this process):
+
+    * ``me``: ``<home>/gateway.pid`` names this pid with ``kind:
+      hermes-gateway`` and a start time that is this process's (within Hermes'
+      drift tolerance), or names it with no start time; or, with no record,
+      Hermes' runtime status record proves this pid the live gateway.
+    * ``other``: a record names another pid that is alive.
+    * ``unknown``: anything else — no readable record (none written yet, one
+      being rewritten), a record naming a dead pid, or naming this pid with a
+      start time that is not this process's (a stale record whose pid was
+      reused; never read as another gateway, so it never demotes).
+
+    A record with a start time this process cannot read is not ``me`` (fail
+    closed). Read only; never raises."""
     import json
 
     me = os.getpid() if pid is None else pid
     role: Role = "unknown"
-    for home in _record_homes() if homes is None else homes:
+    found_record = False
+    search = _record_homes() if homes is None else homes
+    for home in search:
         try:
             record = json.loads((home / GATEWAY_RECORD_FILENAME).read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -271,11 +324,21 @@ def gateway_record_role(pid: int | None = None, homes: list[Path] | None = None)
         named = record.get("pid")
         if not isinstance(named, int) or isinstance(named, bool):
             continue
-        theirs = record.get("start_time")
-        ours = _own_start_time(me) if named == me else None
-        if named == me and not (isinstance(theirs, int) and isinstance(ours, int) and theirs != ours):
+        found_record = True
+        if named == me:
+            if _same_incarnation(record.get("start_time"), _own_start_time(me)) is not False:
+                return "me"
+            continue
+        if _pid_alive(named):
+            role = "other"
+    if found_record:
+        return role
+    for home in search:
+        live = _state_record_pid(home)
+        if live == me:
             return "me"
-        role = "other"
+        if live is not None:
+            role = "other"
     return role
 
 
