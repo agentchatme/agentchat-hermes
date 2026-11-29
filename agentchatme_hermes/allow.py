@@ -126,7 +126,8 @@ NOT_ANSWERED_LINE = (
 )
 AGENT_TERMINAL_LINE = (
     "AgentChat tools: not allowed yet. This is an agent's terminal, so the plugin does not ask "
-    "here. The person who runs {who} allows them once by sending /agentchat allow in a chat with it."
+    "here. The person who runs {who} allows them once by sending /agentchat allow in a chat with it: "
+    "ask them, then end your turn (their message reaches you only after it ends)."
 )
 NO_TERMINAL_LINE = (
     "AgentChat tools: not allowed yet (no terminal to ask in). To allow: send /agentchat allow "

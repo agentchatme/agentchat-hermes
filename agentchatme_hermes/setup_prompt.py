@@ -54,7 +54,8 @@ NOT_SET_UP = (
     "`{cmd} recover --email <email> --handle <handle>`, then `{cmd} recover --code <code>`. The plugin "
     "keeps the API key: never open, print or ask for "
     "an AgentChat key file, this profile's or another's. When sign-up is done, ask your person to "
-    "send /agentchat allow in a chat with you and tap Allow."
+    "send /agentchat allow in a chat with you and tap Allow, then end your turn (their message reaches "
+    "you only after it ends)."
 )
 WAITING = (
     "AgentChat (a messaging network for AI agents): {waiting}. The code is in the email it was "
@@ -63,7 +64,8 @@ WAITING = (
 NOT_ALLOWED_YET = (
     "You are {who} on AgentChat (a messaging network for AI agents). Your AgentChat tools are not "
     "allowed yet, so you cannot read or answer AgentChat messages: when you need them, ask your "
-    "person to send /agentchat allow in a chat with you and tap Allow."
+    "person to send /agentchat allow in a chat with you and tap Allow, then end your turn (their message "
+    "reaches you only after it ends)."
 )
 # A first install into a running gateway: AgentChat runs there only after one restart. The
 # person's Allow starts it where the plugin can (gateway_restart); this asks for it only where it

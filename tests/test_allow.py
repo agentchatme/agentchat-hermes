@@ -181,7 +181,8 @@ class TestDecide:
         assert decision.decision is None and self.asked == []
         assert decision.line == (
             "AgentChat tools: not allowed yet. This is an agent's terminal, so the plugin does not ask here. "
-            "The person who runs @alice allows them once by sending /agentchat allow in a chat with it."
+            "The person who runs @alice allows them once by sending /agentchat allow in a chat with it: "
+            "ask them, then end your turn (their message reaches you only after it ends)."
         )
 
     def test_no_terminal_is_not_asked_and_names_the_operator_route(

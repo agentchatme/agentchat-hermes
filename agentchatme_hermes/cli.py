@@ -324,7 +324,8 @@ def _wizard_without_a_person() -> int:
     _printline(f"  2. {cmd} register --code <code>")
     _printline(
         f"Then the person allows the AgentChat tools once by sending /agentchat allow in a chat with "
-        f"the agent. Already have an account: {cmd} login --api-key-file <file with the key>, without "
+        f"the agent: ask them, then end your turn (their message reaches you only after it ends). "
+        f"Already have an account: {cmd} login --api-key-file <file with the key>, without "
         "opening the file; lost its key: "
         f"{signup_steps.start_line('recover', cmd)}, then {cmd} recover --code <code>."
     )
@@ -2218,7 +2219,7 @@ def _doctor_texts_checks(
         elif served is not None and identity_line_template(served) != snapshot.identity_line_template.strip():
             ok(
                 f"AgentChat now serves a different identity line from this release's (taken {snapshot.fetched_at}): "
-                "a plugin update brings it, or live_texts on"
+                "a later plugin release brings it (or live_texts on reads it now)"
             )
 
 
@@ -2488,7 +2489,7 @@ def _doctor_release_manual_checks(
             "reinstall agentchatme-hermes"
         )
     if announced is not None:
-        ok(f"AgentChat announces manual {announced}; this release carries {state.version or '?'} — a plugin update brings it, or live_texts on")
+        ok(f"AgentChat announces manual {announced}; this release carries {state.version or '?'} — a later plugin release bundles it (or live_texts on reads it now)")
     held, _reason = _registered_manual(hermes_home)
     if held is not None and held != where:
         warn(f"Hermes serves agentchat:agentchat from {held}, not this release's copy — restart the gateway and open sessions")
