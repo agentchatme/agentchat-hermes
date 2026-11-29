@@ -28,8 +28,6 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from .credentials import RESTART_HOW_FOR_AGENT
-
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
@@ -71,9 +69,8 @@ NOT_ALLOWED_YET = (
 # person's Allow starts it where the plugin can (gateway_restart); this asks for it only where it
 # cannot, or where it failed.
 RESTART_TO_LOAD = (
-    "The gateway you run in started before the AgentChat plugin was installed, so AgentChat cannot run "
-    "until it restarts once: ask your person to " + RESTART_HOW_FOR_AGENT + " (never restart it yourself: "
-    "it stops this turn)."
+    "AgentChat cannot run until your gateway restarts once (it started before the plugin was installed): "
+    "ask your person to {how}. Never restart it yourself: it stops this turn."
 )
 
 
@@ -86,7 +83,9 @@ def section_text(home: Path, *, api_base: str) -> str:
     cmd = cli_prefix(home)
     resolution = resolve_key(home)
     switch_state = allow.read_switch(home, api_base=api_base).state if resolution.api_key is not None else None
-    restart = RESTART_TO_LOAD if _restart_is_asked(home, switch_state) else ""
+    from . import restart_words
+
+    restart = RESTART_TO_LOAD.format(how=restart_words.how()) if _restart_is_asked(home, switch_state) else ""
     if resolution.store.status in ("unsafe", "unreadable"):
         # A key file this profile cannot use still names its agent: no sign-up line.
         return restart
@@ -128,9 +127,13 @@ def register_setup_section(ctx: Any, scope: ProfileScope) -> bool:
     if not callable(register):
         return False
 
-    def content(_session_info: Mapping[str, Any]) -> str:
+    def content(session_info: Mapping[str, Any]) -> str:
+        from .restart_words import in_surface
+
         try:
-            return scope.run(_render, scope.home)
+            # The session's platform says how its person restarts (restart_words).
+            text: str = scope.run(in_surface, str(session_info.get("platform") or ""), _render, scope.home)
+            return text
         except Exception:
             logger.debug("agentchat plugin: the setup section was not rendered", exc_info=True)
             return ""

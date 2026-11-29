@@ -662,7 +662,7 @@ class TestMenuRouting:
         wizard._replace_key_branch(existing_key=api_key("old"), existing_handle="alice", **menus.kwargs())
         assert menus.ran == []
         assert menus.choices[3].startswith("Cancel")
-        assert menus.person.said("info")[-1:] != [credentials.RESTART_HINT], "nothing replaced"
+        assert menus.person.said("info")[-1:] != [credentials.restart_hint()], "nothing replaced"
 
     @pytest.mark.parametrize(("saved_key", "said"), [("new", "restart"), ("old", "none")], ids=["another-key", "the-same-key"])
     def test_replace_branch_says_restart_only_for_another_key_while_a_gateway_serves(
@@ -675,7 +675,7 @@ class TestMenuRouting:
         monkeypatch.setattr(wizard, "gateway_serves_profile", lambda home, *, api_base: True)
         monkeypatch.setattr(wizard, "resolve_key", lambda: SimpleNamespace(api_key=api_key(saved_key)))
         wizard._replace_key_branch(existing_key=api_key("old"), existing_handle="alice", **menus.kwargs())
-        expected = credentials.RESTART_HINT if said == "restart" else credentials.NO_RESTART_LINE
+        expected = credentials.restart_hint() if said == "restart" else credentials.NO_RESTART_LINE
         assert menus.person.said("info")[-1] == expected
 
 

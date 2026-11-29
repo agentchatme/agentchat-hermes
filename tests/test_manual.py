@@ -1207,7 +1207,7 @@ class TestLabCosmetics:
             (
                 {"manual": {"last_sync": {"at": time.time() - 40, "state": "current", "up_to_date": True}}},
                 "found it current, so the gateway does not look at it again until the served texts change or it "
-                "restarts: run `hermes agentchat doctor --fix` or `hermes gateway restart`",
+                "restarts: run `hermes agentchat doctor --fix`, or restart the gateway (choose \"Restart gateway\"",
             ),
         ],
         ids=["no-gateway", "no-sync-yet", "last-sync-failed", "last-sync-current"],

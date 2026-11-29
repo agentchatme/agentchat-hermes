@@ -698,7 +698,7 @@ class TestKeyInUse:
         self._serving(monkeypatch, True)
         self._register(monkeypatch)
         out = capsys.readouterr().out
-        assert credentials.RESTART_HINT in out and credentials.NO_RESTART_LINE not in out
+        assert credentials.restart_hint() in out and credentials.NO_RESTART_LINE not in out
 
     def test_register_with_no_gateway_running(self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
         from agentchatme_hermes import placement
@@ -727,8 +727,8 @@ class TestKeyInUse:
         self._serving(monkeypatch, True)
         self._register(monkeypatch)
         out = capsys.readouterr().out
-        assert credentials.RESTART_HINT_AGENT in out and "Restart the gateway" not in out
-        assert "`hermes gateway restart`" not in out
+        assert credentials.restart_hint_agent() in out and "Restart the gateway" not in out
+        assert "ask them to" in out and "Restart gateway" in out, "the restart is the person's, said both ways"
 
     @pytest.mark.parametrize(("held", "said"), [("same", "none"), ("other", "restart")])
     def test_login(self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], held: str, said: str) -> None:
@@ -739,7 +739,7 @@ class TestKeyInUse:
         _Cli(monkeypatch, [])
         assert cli._dispatch_login(_ns(api_key=_KEY)) == _EXIT_OK
         out = capsys.readouterr().out
-        assert (credentials.RESTART_HINT if said == "restart" else credentials.NO_RESTART_LINE) in out
+        assert (credentials.restart_hint() if said == "restart" else credentials.NO_RESTART_LINE) in out
 
     def test_logout_then_another_key_while_that_gateway_serves_needs_the_restart(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -765,7 +765,7 @@ class TestKeyInUse:
         monkeypatch.setattr(allow, "gateway_seen", lambda h: seen["now"])
         assert placement.gateway_serves_profile(home, api_base="x") is True
         self._register(monkeypatch)
-        assert credentials.RESTART_HINT in capsys.readouterr().out
+        assert credentials.restart_hint() in capsys.readouterr().out
         for unsure in ("unknown", (os.getpid(), None)):  # cannot be told / one start time readable: kept
             seen["now"] = unsure
             assert placement.gateway_serves_profile(home, api_base="x") is True and marker.exists()
@@ -810,7 +810,7 @@ class TestKeyInUseLine:
             monkeypatch.setenv("HERMES_SESSION_ID", "s")
         else:
             monkeypatch.delenv("HERMES_SESSION_ID", raising=False)
-        assert credentials.key_in_use_line(before, "k", serving=serving) == getattr(credentials, line)
+        assert credentials.key_in_use_line(before, "k", serving=serving) == (lambda v: v() if callable(v) else v)(getattr(credentials, line.lower() if line != "NO_RESTART_LINE" else line))
 
     @pytest.mark.parametrize(("runs", "start"), [(False, True), (None, False), (True, False)])
     def test_with_no_gateway_running_it_says_the_agent_is_reached_once_one_runs(

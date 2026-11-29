@@ -796,7 +796,7 @@ class TestSlashCommand:
         placed = self._wire(monkeypatch, tmp_path, state="not_allowed", allowance=_allowance(), outcome="allowed", gateway=False)
         reply = self._run(tmp_path, _Chat("allow"))
         assert placed == ["yes"]
-        assert reply == "AgentChat tools allowed for @alice. This chat uses them after /reload-mcp."
+        assert reply == "AgentChat tools allowed for @alice. A new chat uses them."
 
     def test_dont_allow_writes_untrusted(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         placed = self._wire(monkeypatch, tmp_path, state="not_allowed_yet", allowance=_allowance("missing", None))
@@ -1067,7 +1067,7 @@ class TestHostIsolation:
         switch = self._switch(tmp_path)
         assert (switch.state, switch.awaits_restart, switch.restart_unverified, switch.by_tier) == ("allowed", 4242, False, True)
         text = allow.describe(switch, "alice")
-        assert text.startswith("allowed in config.yaml, not in effect yet") and allow.RESTART_TO_APPLY in text
+        assert text.startswith("allowed in config.yaml, not in effect yet") and allow.restart_to_apply() in text
         assert "allowed (trust: full)" not in text
         decided = allow.decide("alice", api_base="https://api.agentchat.me", tty=True, home=tmp_path, ask=lambda q: "yes")
         assert decided.decision is None and decided.line != allow.ALREADY_ALLOWED_LINE and "not in effect yet" in decided.line
@@ -1195,7 +1195,7 @@ class TestSlashCommandUnderHost:
         reply = self._run(tmp_path, _Chat("allow"))
         assert placed == ["yes"]
         assert reply.startswith("AgentChat tools for @alice: not in effect yet — trust: full is written")
-        assert allow.RESTART_TO_APPLY in reply and "cannot wake this agent" in reply
+        assert allow.restart_to_apply() in reply and "cannot wake this agent" in reply
         assert "AgentChat tools allowed" not in reply
 
     def test_allow_again_while_it_awaits_the_restart(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

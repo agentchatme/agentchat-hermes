@@ -6,6 +6,30 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ### Fixed
 
+- **Reading the key again touches Hermes only when the tools are stuck** (review of the previous fix). The re-read
+  resets Hermes' record of the profile's sources only when `AGENTCHAT_API_KEY` does not already resolve to the saved key
+  where the tools read it (a reset drops what other sources supplied, and a vault failing during the re-read would
+  leave its placeholder); it tries once more when a per-profile load slips in between Hermes' reset and load; it runs
+  Hermes' load only for the process's own home or on a gateway serving several profiles; a re-read is tried before the
+  tools' entry is placed on a late start; the self-heal backs off (doubling to an hour) when it cannot help and says
+  an unsupported Hermes at WARNING; the cause is Hermes' own failure class where a status row carries it, its words
+  otherwise, and an unmatched failure is logged once.
+- **The gateway that came out of a restart receives.** Hermes Desktop's "Restart gateway" runs `hermes gateway
+  restart --interrupt`, whose process becomes the gateway itself. The plugin knew a gateway only by its argv
+  (`gateway run`), so in that process it registered as a CLI follower; the racing `gateway run` that took the leader
+  lock exited, and nothing held the socket: the agent got no messages until the next restart. One rule now,
+  however the process started: it is the gateway when Hermes' own gateway record (`<home>/gateway.pid`, kind
+  `hermes-gateway`, this pid and start time) names it. argv decides nothing. The role is checked for the process's
+  life (from 1 s, then every 30 s): named, it becomes a leader candidate; the record naming another gateway, it
+  releases the socket. A child of the gateway is never named, so it stays a follower.
+- **A restart is asked the way the person's own surface does it.** In a chat, from the surface Hermes names
+  (`ctx.session_surface()`, a hook's or a prompt section's `platform`): Desktop's "Restart gateway" (Cmd+K; Ctrl+K on
+  Windows and Linux), `hermes gateway restart` in a terminal chat, `/restart` in a messaging chat. Everywhere else
+  (log lines, `doctor`, the output of a command an agent runs, the after-install note) both the Desktop and the
+  terminal ways. No text advises `/reload-mcp` any more: Hermes `main` folded it into `/reload mcp`, and in Desktop
+  or a terminal chat it never reconnected a parked server. The nightly against Hermes `main` checks `/restart`
+  instead.
+
 - **A new agent's AgentChat tools connect without a gateway restart.** In Hermes Desktop the plugin was installed
   into the running gateway before the agent signed up; after the person's Allow every connect of
   `mcp_servers.agentchat` failed with `${AGENTCHAT_API_KEY} in url/headers is not set`, until the gateway restarted.

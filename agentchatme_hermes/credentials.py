@@ -68,17 +68,27 @@ class SaveOutcome:
     tools_need_block: bool = False
 
 
-RESTART_HINT = (
-    "Restart the gateway (`hermes gateway restart`) and any open Hermes session so they use the "
-    "key: a running Hermes keeps the key it started with for the AgentChat tools."
-)
+def restart_hint(home: Path | None = None) -> str:
+    """A different key saved while a gateway runs: what the person does (in their own terminal)."""
+    from . import restart_words
+
+    return (
+        "Restart the gateway so the AgentChat tools use the new key: " + restart_words.how("cli", home=home) + ". "
+        "A running Hermes keeps the key it started with for them."
+    )
+
+
 # In an agent's own terminal the restart is the person's: a gateway restart
 # stops the live turns of every agent that gateway serves.
-RESTART_HINT_AGENT = (
-    "A running gateway and any open Hermes session keep the earlier key for the AgentChat tools until they "
-    "restart. That restart is for the person who runs them, not for an agent: a gateway restart stops every "
-    "agent the gateway serves."
-)
+def restart_hint_agent(home: Path | None = None) -> str:
+    from . import restart_words
+
+    return (
+        "A running gateway keeps the earlier key for the AgentChat tools until it restarts. That restart is your "
+        "person's, not yours (it stops every agent the gateway serves): ask them to " + restart_words.how(home=home) + "."
+    )
+
+
 NO_RESTART_LINE = (
     "A running gateway that serves this profile starts AgentChat for it by itself within about a minute: "
     "no restart needed."
@@ -89,14 +99,27 @@ NO_RESTART_LINE = (
 # (:func:`.placement.gateway_cannot_load`). Hermes' own `/restart` drains the
 # runs first; it is a messaging-chat command.
 _LOAD_WHY = "The running gateway started before the AgentChat plugin was installed, so it cannot run AgentChat yet"
-_LOAD_HOW = "send /restart in a chat with the agent on Telegram or another messaging app, or run `hermes gateway restart`"
-LOAD_RESTART_LINE = f"{_LOAD_WHY}: restart it once, and AgentChat starts by itself ({_LOAD_HOW})."
-# The same restart, asked of the person by the agent (the setup line, the reminder, setup output).
-RESTART_HOW_FOR_AGENT = _LOAD_HOW.replace("the agent", "you")
-LOAD_RESTART_LINE_AGENT = (
-    f"{_LOAD_WHY}: it needs one restart, and that restart is the person's, not yours (it stops every turn the "
-    f"gateway serves, this one too). Ask your person to {RESTART_HOW_FOR_AGENT}."
-)
+def load_restart_line() -> str:
+    """The person restarts it (in a chat: its surface's way; else both ways)."""
+    from . import restart_words
+
+    return f"{_LOAD_WHY}: restart it once, and AgentChat starts by itself ({restart_words.how()})."
+
+
+def restart_how_for_agent(surface: str | None = None) -> str:
+    """The same restart, asked of the person by the agent (the setup line, the reminder, setup output)."""
+    from . import restart_words
+
+    return restart_words.how(surface)
+
+
+def load_restart_line_agent() -> str:
+    return (
+        f"{_LOAD_WHY}: it needs one restart, and that restart is the person's, not yours (it stops every turn the "
+        f"gateway serves, this one too). Ask your person to {restart_how_for_agent()}."
+    )
+
+
 # Where the plugin can start Hermes' graceful restart itself (:mod:`.gateway_restart`, POSIX): the
 # person's Allow starts it, so nobody runs a restart by hand.
 LOAD_RESTARTING_LINE = (
@@ -114,6 +137,12 @@ LOAD_ON_ALLOW_LINE_AGENT = (
     f"{_LOAD_WHY}. Nothing to do for it: when your person sends /agentchat allow and taps Allow, the gateway "
     "restarts by itself once it is idle (a few seconds; their chat carries on). Never restart it yourself."
 )
+
+
+def _restart_how(home: Path | None) -> str:
+    from . import restart_words
+
+    return restart_words.how(home=home)
 
 
 def key_held(home: Path | None = None) -> str | None:
@@ -168,7 +197,7 @@ def key_in_use_line(
         return start_gateway_line(home if home is not None else profile_scope.resolve_hermes_home())
     if not serving or before == api_key:
         return NO_RESTART_LINE
-    return RESTART_HINT_AGENT if in_agent_terminal() else RESTART_HINT
+    return restart_hint_agent(home) if in_agent_terminal() else restart_hint(home)
 
 
 def load_line(home: Path, *, agent: bool) -> str:
@@ -185,8 +214,8 @@ def load_line(home: Path, *, agent: bool) -> str:
     if agent:
         if not allowed and gateway_restart.supported():
             return LOAD_ON_ALLOW_LINE_AGENT
-        return LOAD_RESTART_LINE_AGENT
-    return LOAD_RESTART_LINE
+        return load_restart_line_agent()
+    return load_restart_line()
 
 
 def key_bridge() -> tuple[bool, str]:
@@ -513,7 +542,8 @@ def tools_key_conflict(home: Path, api_key: str) -> str | None:
     return (
         f"Hermes gives the hosted tools {ENV_API_KEY} from the profile .env or the environment — a "
         f"different key than {key_store.store_path(home)}: they would act as another agent. "
-        f"`{cli_prefix(home)} doctor --fix` places secrets.agentchat; then restart the gateway"
+        f"`{cli_prefix(home)} doctor --fix` places secrets.agentchat; then restart the gateway "
+        f"({_restart_how(home)})"
     )
 
 

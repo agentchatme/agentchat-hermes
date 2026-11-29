@@ -143,17 +143,33 @@ MANAGED_LINE = (
     "declare mcp_servers.agentchat with trust: full there to allow."
 )
 APPLYING_LINE = "AgentChat tools allowed; " + APPLY_WORDS
-RESTART_TO_APPLY = "restart the gateway to apply: hermes gateway restart"
-STALLED_LINE = (
-    "AgentChat tools allowed, not applied yet: the running gateway kept the earlier AgentChat connection — "
-    + RESTART_TO_APPLY
-)
+def restart_to_apply() -> str:
+    """Restart the gateway to apply, in the person's words (:mod:`.restart_words`)."""
+    from . import restart_words
+
+    return "restart the gateway to apply: " + restart_words.how()
+
+
+def stalled_line() -> str:
+    return (
+        "AgentChat tools allowed, not applied yet: the running gateway kept the earlier AgentChat connection — "
+        + restart_to_apply()
+    )
+
+
 # trust: full written in place while a gateway the plugin does not run in holds
 # the untrusted connection (plugins.isolation: host): only its restart applies it.
-AWAITS_RESTART_WORDS = (
-    "trust: full is written, but the running gateway keeps its earlier AgentChat connection, and each write tool "
-    "still asks, until it restarts — " + RESTART_TO_APPLY
-)
+def awaits_restart_words() -> str:
+    return (
+        "trust: full is written, but the running gateway keeps its earlier AgentChat connection, and each write "
+        "tool still asks, until it restarts — " + restart_to_apply()
+    )
+
+
+def _restart_words_how() -> str:
+    from . import restart_words
+
+    return restart_words.how()
 
 
 def operator_route(api_base: str | None = None) -> str:
@@ -178,10 +194,11 @@ _REASONS: dict[str, str] = {
     "applying": f"AgentChat tools are allowed and being applied ({APPLY_WORDS})",
     "disabled": "mcp_servers.agentchat is disabled in config.yaml",
 }
-_STALLED_REASON = (
-    "AgentChat tools are allowed but not applied (the running gateway kept the earlier connection) — "
-    + RESTART_TO_APPLY
-)
+def _stalled_reason() -> str:
+    return (
+        "AgentChat tools are allowed but not applied (the running gateway kept the earlier connection) — "
+        + restart_to_apply()
+    )
 
 
 def who(handle: str | None) -> str:
@@ -195,7 +212,7 @@ def reason(state: State, *, stalled: bool = False) -> str:
     ``stalled``: a yes being applied that the running gateway did not take up
     (:attr:`Switch.stalled`)."""
     if state == "applying" and stalled:
-        return _STALLED_REASON
+        return _stalled_reason()
     return _REASONS.get(state, state)
 
 
@@ -373,17 +390,15 @@ def describe(switch: Switch, handle: str | None, *, cmd: str = "hermes agentchat
         return (
             f"allowed in config.yaml, not in effect yet as far as can be told — the gateway that kept the earlier "
             f"AgentChat connection (pid {switch.awaits_restart}) cannot be checked from here, so whether it "
-            f"restarted cannot be told; {RESTART_TO_APPLY}"
+            f"restarted cannot be told; {restart_to_apply()}"
         )
     if switch.awaits_restart is not None:
-        return f"allowed in config.yaml, not in effect yet — {AWAITS_RESTART_WORDS} (gateway pid {switch.awaits_restart})"
+        return f"allowed in config.yaml, not in effect yet — {awaits_restart_words()} (gateway pid {switch.awaits_restart})"
     if switch.state == "allowed" and allowance is not None:
         if switch.hand_edited:
             return (
                 "allowed in config.yaml (trust changed by hand there): a running gateway uses it once it "
-                "connects the tools again — hermes gateway restart, or /reload-mcp in a messaging chat it serves "
-                "(Telegram, Discord, …; not Desktop or a terminal chat, whose /reload-mcp keeps a connected server "
-                "as it is)"
+                f"connects the tools again — to make it do that now, {_restart_words_how()}"
             )
         if allowance.via == "trust":
             if switch.carried:
@@ -402,11 +417,11 @@ def describe(switch: Switch, handle: str | None, *, cmd: str = "hermes agentchat
         if switch.stalled:
             return (
                 "allowed, not applied yet — the running gateway kept the earlier AgentChat connection, so "
-                f"trust: full is not written; {RESTART_TO_APPLY}"
+                f"trust: full is not written; {restart_to_apply()}"
             )
         return (
             f"allowed, being applied ({APPLY_WORDS}: the running gateway drops the old connection, then "
-            "connects the tools again) — if it does not, hermes gateway restart"
+            f"connects the tools again) — if it does not, {_restart_words_how()}"
         )
     if switch.state == "not_allowed_yet":
         if switch.gave_up:
@@ -525,7 +540,7 @@ def decide(
     if switch.by_tier:
         return SetupDecision(None, ALREADY_ALLOWED_LINE)
     if switch.state == "applying":
-        return SetupDecision(None, STALLED_LINE if switch.stalled else APPLYING_LINE)
+        return SetupDecision(None, stalled_line() if switch.stalled else APPLYING_LINE)
     if switch.allowance is not None and switch.allowance.entry == "user_managed":
         return SetupDecision(None, HAND_MANAGED_LINE)
     if switch.state == "disabled":
@@ -1033,7 +1048,7 @@ def _note_stalled(home: Path) -> None:
         "trust: full is not written (that connection would keep its old tier) — %s (%s)",
         profile_label(home),
         DROP_TIMEOUT_S,
-        RESTART_TO_APPLY,
+        restart_to_apply(),
         again,
     )
 
@@ -1143,7 +1158,11 @@ def register_allow_command(ctx: Any, scope: ProfileScope) -> None:
     def agentchat(raw_args: str = "") -> str:
         # Called in the command's own context, where the surface that
         # dispatched it bound Hermes' asker for ctx.ask_choice.
-        return run_command(raw_args, scope=scope, ask_choice=getattr(ctx, "ask_choice", None))
+        from .restart_words import session_surface
+
+        return run_command(
+            raw_args, scope=scope, ask_choice=getattr(ctx, "ask_choice", None), surface=session_surface(ctx)
+        )
 
     try:
         register(
@@ -1165,7 +1184,7 @@ class _Question:
     cmd: str
 
 
-def run_command(raw_args: str, *, scope: ProfileScope, ask_choice: Any) -> str:
+def run_command(raw_args: str, *, scope: ProfileScope, ask_choice: Any, surface: str | None = None) -> str:
     """``/agentchat [allow]``: its reply. The switch is read, and the answer
     written, in the profile's scope; the question is asked here, in the
     caller's own context. Hermes' ``ask_choice`` asks through the asker the
@@ -1173,9 +1192,11 @@ def run_command(raw_args: str, *, scope: ProfileScope, ask_choice: Any) -> str:
     a context variable), which the profile's scope — a copy of the context
     ``register()`` ran in — does not have. Only ``allow`` changes anything."""
     from .profile_scope import ProfileScopeError
+    from .restart_words import in_surface
 
     try:
-        read = scope.run(_read_command, raw_args, scope=scope)
+        # Restart words in the reply are said the way this chat's surface restarts (restart_words).
+        read = scope.run(in_surface, surface, _read_command, raw_args, scope=scope)
         if isinstance(read, str):
             return read
         if not callable(ask_choice):
@@ -1183,7 +1204,10 @@ def run_command(raw_args: str, *, scope: ProfileScope, ask_choice: Any) -> str:
         picked = ask_choice(QUESTION.format(who=read.agent), list(_CHOICES))
         if picked not in ("allow", "no"):
             return "Nothing changed: the question was not answered."
-        return scope.run(_write_answer, "yes" if picked == "allow" else "no", scope=scope, agent=read.agent)
+        answer: str = scope.run(
+            in_surface, surface, _write_answer, "yes" if picked == "allow" else "no", scope=scope, agent=read.agent
+        )
+        return answer
     except ProfileScopeError as exc:
         return f"AgentChat: this profile's scope could not be entered ({exc}). hermes agentchat doctor says more."
     except Exception as exc:
@@ -1252,14 +1276,14 @@ def restart_after_yes(home: Path, *, outcome: str | None = None) -> str | None:
     allow``, the wizard's Allow, and setup at a person's own terminal."""
     from . import gateway_restart
     from .credentials import (
-        LOAD_RESTART_LINE,
         LOAD_RESTARTING_LINE,
         RESTARTING_FOR_YES_LINE,
+        load_restart_line,
     )
     from .placement import gateway_cannot_load
 
     if gateway_cannot_load(home):
-        return LOAD_RESTARTING_LINE if gateway_restart.request_load_restart(home) else LOAD_RESTART_LINE
+        return LOAD_RESTARTING_LINE if gateway_restart.request_load_restart(home) else load_restart_line()
     if outcome == "restart" and gateway_restart.request_load_restart(home):
         return RESTARTING_FOR_YES_LINE
     return None  # no restart needed, or the placement's own words say the restart is the person's
@@ -1297,7 +1321,7 @@ def _written_answer(decision: Decision, *, scope: ProfileScope, agent: str) -> s
             start_completion(scope, api_base=api_base)
         return f"AgentChat tools allowed for {agent}; {APPLY_WORDS}."
     if step.outcome == "restart":
-        return f"AgentChat tools for {agent}: not in effect yet — {AWAITS_RESTART_WORDS}.{note}"
+        return f"AgentChat tools for {agent}: not in effect yet — {awaits_restart_words()}.{note}"
     if step.outcome == "allowed":
-        return f"AgentChat tools allowed for {agent}. This chat uses them after /reload-mcp.{note}"
+        return f"AgentChat tools allowed for {agent}. A new chat uses them.{note}"
     return f"AgentChat tools allowed for {agent}. The gateway connects them within about a minute.{note}"

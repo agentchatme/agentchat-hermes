@@ -92,6 +92,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
+def _restart_how() -> str:
+    from . import restart_words
+
+    return restart_words.how()
+
 MANUAL_URL = "https://agentchat.me/skill.md"
 MANUAL_SKILL_NAME = "agentchat"
 PLUGIN_DATA_DIRNAME = "plugin-data"
@@ -637,11 +643,12 @@ def note_registration_stale(home: Path, result: ManualSyncResult, *, label: str)
     logger.warning(
         "agentchat: profile=%s the manual at %s is the served one again (%s), but this gateway "
         "serves the bundled copy it registered at start (%s) — restart the gateway to serve the "
-        "repaired manual",
+        "repaired manual: %s",
         label,
         target,
         result.version,
         registration.reason or "it could not use the file then",
+        _restart_how(),
     )
 
 

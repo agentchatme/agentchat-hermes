@@ -291,6 +291,17 @@ def _dotenv_guard(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
 
 
 @pytest.fixture(autouse=True)
+def _promotion_watch_guard(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``register()`` in a process that is not the gateway starts a thread that checks, for
+    minutes, whether Hermes' gateway record names this process. No test keeps it running;
+    ``tests/test_gateway_promotion.py`` drives it itself (it opts out)."""
+    if request.node.path.name != "test_gateway_promotion.py":
+        from agentchatme_hermes import _register
+
+        monkeypatch.setattr(_register, "watch_role", lambda watcher, **_kw: None)
+
+
+@pytest.fixture(autouse=True)
 def _restart_guard(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[int]]:
     """No test starts the real restart helper: it would send SIGUSR1 to the gateway it targets,
     which in a test is pytest itself (``os.getpid()``). A request records the pid instead.
