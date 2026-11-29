@@ -60,7 +60,7 @@ def test_the_record_decides_whatever_the_argv(home: Path, monkeypatch: pytest.Mo
 @pytest.mark.parametrize(
     ("fields", "role"),
     [
-        ({"pid": 1}, "other"),  # another process is the gateway (a child of it reads this)
+        ({"pid": "parent"}, "other"),  # another, live, process is the gateway (a child of it reads this)
         ({"kind": "something-else"}, "unknown"),
         ({"start_time": -5}, "unknown"),  # a stale record whose pid this process reused: never "other"
     ],
@@ -70,7 +70,7 @@ def test_a_record_that_does_not_name_this_process_leaves_it_a_follower(
     home: Path, monkeypatch: pytest.MonkeyPatch, fields: dict[str, Any], role: str
 ) -> None:
     monkeypatch.setattr(leader_lock, "_own_start_time", lambda pid: 1234)
-    _record(home, **fields)
+    _record(home, **{k: (os.getppid() if v == "parent" else v) for k, v in fields.items()})
     assert leader_lock.gateway_record_role() == role
     assert leader_lock.is_hermes_gateway_process() is False
 
