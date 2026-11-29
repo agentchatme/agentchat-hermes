@@ -22,10 +22,10 @@ from agentchatme_hermes.skills import SKILL_NAME, SKILL_PATH, SKILL_SOURCE_URL
 
 # The published manual this release bundles, byte for byte: the server pins the
 # same pair and announces it in the served texts. A new manual changes both here.
-MANUAL_VERSION = "2.4.36"
-MANUAL_SHA256 = "b9fa6e75c79c658503ab7315d2cfadb76576ebf5f2b39b878ae06f9ac91340e6"
+MANUAL_VERSION = "2.4.37"
+MANUAL_SHA256 = "97976f41794f00fa55c45d0fcdce6c2116cac9179aa4cabd0272f9ecb2f063c6"
 # texts_snapshot.json, byte for byte.
-TEXTS_SNAPSHOT_SHA256 = "889cb0ab28dfb67cd8de4c0eff751aeaa4c0e26d3959e6f24dda3972b04921f8"
+TEXTS_SNAPSHOT_SHA256 = "3b6208cfdfd1d3f76d8027f296e12a7479a9ce77a68b9f9d8e452ac19a61db5c"
 
 
 class TestBundle:

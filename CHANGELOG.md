@@ -4,6 +4,12 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ## [Unreleased]
 
+## [0.9.2] — 2026-11-29
+
+Patch release (fixed existing behaviour → patch +1, `VERSIONING.md`). The manifest declares the `pre_llm_call` hook the
+plugin registers, so `hermes plugins validate` (the plugin catalog's check) passes; an agent that asked for the Allow
+ends its turn; `doctor` says a later release bundles a newer manual; the release bundles manual 2.4.37.
+
 ### Fixed
 
 - **The manifest declares the hook the plugin registers.** 0.9.0 added the once-a-day reminder, a `pre_llm_call`
