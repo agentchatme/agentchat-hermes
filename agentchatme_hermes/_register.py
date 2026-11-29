@@ -253,6 +253,7 @@ def register(ctx: Any) -> None:
         scope=scope,
     )
     _close_on_unload(ctx, watcher)
+    watcher.on_promoted = lambda: _register_surface(ctx, hermes_home, place=True)
     # Whether this process is the gateway is Hermes' gateway record, checked for
     # the process's life: Hermes names a new gateway only after plugin discovery,
     # and a gateway another one replaced stops being named.
@@ -381,6 +382,9 @@ class ActivationWatcher:
         # Set once register() returned: a start from here on came after Hermes
         # read the profile's secret sources (at plugin discovery).
         self._late = False
+        # Set by register(): what the gateway places that a CLI process does not,
+        # run when this process is promoted to the gateway.
+        self.on_promoted: Callable[[], None] | None = None
 
     @property
     def runtime(self) -> Runtime | None:
@@ -560,7 +564,9 @@ class ActivationWatcher:
         return min(ACTIVATION_RETRY_MAX_S, ACTIVATION_RETRY_S * (2.0 ** (self._failures - 1)))
 
     def start(self) -> None:
-        if self._thread is not None:
+        """Start the retry loop; a loop that ended (it activated once, then a
+        role change dropped the runtime) is started again."""
+        if self.closed or (self._thread is not None and self._thread.is_alive()):
             return
         self._thread = self._scope.thread(self._loop, name="agentchat-activation")
         self._thread.start()
@@ -578,16 +584,11 @@ class ActivationWatcher:
             if self._closed or self._gateway_mode:
                 return False
             self._gateway_mode = True
-            runtime, self._runtime = self._runtime, None
-        if runtime is not None:
-            from .runtime import forget_runtime
+            self._runtime = None
+        from .runtime import forget_runtimes_for_home
 
-            try:
-                runtime.stop()
-            except Exception:
-                logger.exception("agentchat plugin: stopping the CLI follower runtime raised")
-            finally:
-                forget_runtime(runtime)
+        # Any runtime of this profile, started or not (a failed first start in CLI mode).
+        forget_runtimes_for_home(self._hermes_home)
         logger.info(
             "agentchat plugin: this process is the Hermes gateway (Hermes' gateway record names it, argv %r) — "
             "starting AgentChat here for profile=%s",
@@ -600,6 +601,11 @@ class ActivationWatcher:
             self._scope.run(clear_gateway_cannot_load, self._hermes_home)
         except Exception:
             logger.debug("agentchat plugin: the gateway's plugin load was not recorded", exc_info=True)
+        if self.on_promoted is not None:
+            try:
+                self.on_promoted()  # the gateway's own placements (the manual with live_texts on)
+            except Exception:
+                logger.debug("agentchat plugin: the gateway's placements after promotion raised", exc_info=True)
         self._failures = 0
         self._late = True
         if self.attempt() not in ("active", "closed"):
@@ -614,16 +620,10 @@ class ActivationWatcher:
             if self._closed or not self._gateway_mode:
                 return False
             self._gateway_mode = False
-            runtime, self._runtime = self._runtime, None
-        if runtime is not None:
-            from .runtime import forget_runtime
+            self._runtime = None
+        from .runtime import forget_runtimes_for_home
 
-            try:
-                runtime.stop()
-            except Exception:
-                logger.exception("agentchat plugin: stopping the replaced gateway's runtime raised")
-            finally:
-                forget_runtime(runtime)
+        forget_runtimes_for_home(self._hermes_home)
         logger.info(
             "agentchat plugin: Hermes' gateway record names another process now — this one (argv %r) released "
             "AgentChat for profile=%s",
@@ -702,7 +702,9 @@ def watch_role(watcher: ActivationWatcher) -> threading.Thread:
                 return
             delay = min(delay * 2.0, ROLE_CHECK_S)
             try:
-                role = watcher.scope.run(_gateway_record_role)
+                # Directly: this thread already runs in a copy of the profile's
+                # context; binding secrets for a file read is not needed.
+                role = _gateway_record_role()
                 if role == "me" and not watcher.gateway_mode:
                     watcher.promote_to_gateway()
                 elif role == "other" and watcher.gateway_mode:
@@ -833,12 +835,19 @@ def _try_start_runtime(
     from .runtime import start_failure
 
     home = getattr(config, "hermes_home", None)
+    runtime = None
     try:
         from .runtime import get_runtime
 
         runtime = get_runtime(config, gateway_mode=gateway_mode, host_llm=host_llm, scope=scope)
         runtime.start()
     except Exception as exc:
+        if runtime is not None:
+            # A runtime that never started leaves the registry: the next attempt
+            # (maybe in the other role, after a promotion) builds its own.
+            from .runtime import forget_runtime
+
+            forget_runtime(runtime)
         from .config import cli_prefix
 
         cmd = cli_prefix(_Path(home)) if home else "hermes agentchat"

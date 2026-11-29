@@ -289,12 +289,17 @@ class TestRuntimeRegistry:
     def test_mode_mismatch_is_logged_not_silent(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
+        """A started runtime keeps its role (the mismatch is logged); one that never
+        started is replaced in the role asked for (a promotion after a failed first start)."""
         from agentchatme_hermes.runtime import get_runtime
 
         with _patched_runtime(), caplog.at_level(logging.WARNING, logger="agentchatme_hermes.runtime"):
             r1 = get_runtime(_config(), gateway_mode=False)
             r2 = get_runtime(_config(), gateway_mode=True)
-            assert r1 is r2
+            assert r2 is not r1 and r2.gateway_mode_requested is True, "never started: replaced"
+            r2.start()
+            r3 = get_runtime(_config(), gateway_mode=False)
+            assert r3 is r2
             assert any("gateway_mode" in rec.getMessage() for rec in caplog.records)
 
     def test_get_existing_runtime_exact_and_ambiguous(self, tmp_path: Path) -> None:

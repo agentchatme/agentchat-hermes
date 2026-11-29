@@ -76,3 +76,22 @@ def test_an_agentchat_reply_in_desktop_names_only_desktops_way(monkeypatch: pyte
     terminal = allow.run_command("", scope=scope, ask_choice=None, surface="cli")
     assert DESKTOP in desktop and "hermes gateway restart" not in desktop
     assert "run `hermes gateway restart`" in terminal and "Hermes Desktop" not in terminal
+
+
+@pytest.mark.parametrize(
+    ("profile", "said"),
+    [("agentchat", "hermes -p agentchat gateway restart"), ("agentchat-lab", "hermes -p agentchat-lab gateway restart")],
+)
+def test_a_profile_named_like_the_plugin_keeps_its_name(tmp_path: Path, profile: str, said: str) -> None:
+    home = tmp_path / ".hermes" / "profiles" / profile
+    home.mkdir(parents=True)
+    assert restart_words.command(home) == said
+
+
+def test_the_profile_the_caller_runs_for_is_named_without_passing_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / ".hermes" / "profiles" / "growth"
+    home.mkdir(parents=True)
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    assert restart_words.how("cli") == "run `hermes -p growth gateway restart`"

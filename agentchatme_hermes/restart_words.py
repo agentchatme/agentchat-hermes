@@ -70,14 +70,16 @@ def kind_of(surface: str | None) -> Kind:
 
 
 def command(home: Path | None = None) -> str:
-    """``hermes gateway restart`` for the profile (``-p NAME`` for a named one)."""
-    from .config import cli_prefix
+    """``hermes gateway restart`` for the profile (``hermes -p NAME gateway
+    restart`` for a named one). ``home`` defaults to the profile the caller runs
+    for (Hermes' ``get_hermes_home``), so every caller names the right one."""
+    from .profile_scope import profile_label, resolve_hermes_home
 
     try:
-        prefix = cli_prefix(home) if home is not None else "hermes agentchat"
+        label = profile_label(home if home is not None else resolve_hermes_home())
     except Exception:
-        prefix = "hermes agentchat"
-    return prefix.replace(" agentchat", "") + " gateway restart"
+        label = "default"
+    return "hermes gateway restart" if label == "default" else f"hermes -p {label} gateway restart"
 
 
 def how(surface: str | None = None, *, home: Path | None = None) -> str:

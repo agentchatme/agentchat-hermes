@@ -208,4 +208,6 @@ def test_another_home_in_a_single_profile_process_is_not_loaded(home: Path, monk
 
 def test_hermes_own_failure_class_decides_before_its_words() -> None:
     assert key_refresh.is_missing_key_cause("anything", "missing_credentials")
-    assert not key_refresh.is_missing_key_cause("${AGENTCHAT_API_KEY} in url/headers is not set", "transient")
+    # Another taxonomy's class (Hermes' _classify_mcp_failure): its words decide.
+    assert key_refresh.is_missing_key_cause("${AGENTCHAT_API_KEY} in url/headers is not set", "transient")
+    assert not key_refresh.is_missing_key_cause("HTTP 401", "permanent")
