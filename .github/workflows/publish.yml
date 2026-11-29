@@ -6,8 +6,10 @@ name: publish
 #
 # What a tag push runs, in order:
 #   verify   the tag is exactly `v` + the version in agentchatme_hermes/_version.py,
-#            both plugin.yaml files carry the same version, and the tagged
-#            commit is on main. Anything else stops the release here.
+#            both plugin.yaml files carry the same version, the tagged
+#            commit is on main, and the bundled manual is the one AgentChat
+#            serves (scripts/check_bundled_manual.py). Anything else stops
+#            the release here.
 #   test     the full CI gate on the tagged commit (ruff, mypy, pytest;
 #            3.9–3.13 on Linux, 3.12 on macOS and Windows). Prior CI status
 #            on the branch is not trusted.
@@ -85,6 +87,16 @@ jobs:
               exit 1
             fi
           fi
+
+      # No release with a manual AgentChat no longer serves: a profile reads the
+      # manual this release bundles unless live_texts is on. The release pull
+      # request refreshed it and CI checked it there (RUNBOOK § Refreshing the
+      # bundled texts); this catches a manual published since. Here, before
+      # test, build and the upload, a refusal publishes nothing and leaves
+      # stable where it is. Not on dispatch (a dry run that never uploads).
+      - name: The bundled manual is the one AgentChat serves
+        if: ${{ github.event_name == 'push' }}
+        run: python3 scripts/check_bundled_manual.py
 
   test:
     needs: verify

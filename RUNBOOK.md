@@ -119,27 +119,26 @@ server as before 0.7.0. The texts used only inside the turns and gate calls Agen
 
 ## Refreshing the bundled texts
 
-`scripts/refresh_bundled_texts.py` brings the bundled manual, `texts_snapshot.json` and their three pins in
-`tests/test_skill_bundle.py` to what the server serves (`GET /v1/texts?runtime=hermes`, then the manual it announces,
-checked by the SDK kit against the announced version and sha256, and refused if it carries inline shell). The same served
-texts give the same bytes; a refusal writes nothing.
+By default a profile reads the manual and identity line this release bundles, so a release carries the ones AgentChat
+serves when it is cut. `scripts/refresh_bundled_texts.py` brings the bundled manual, `texts_snapshot.json` and their three
+pins in `tests/test_skill_bundle.py` to what the server serves (`GET /v1/texts?runtime=hermes`, then the manual it
+announces, checked by the SDK kit against the announced version and sha256, and refused if it carries inline shell). The
+same served texts give the same bytes; a refusal writes nothing.
 
-- By hand, from the repository root with the package installed (`pip install -e .`):
-  `AGENTCHAT_API_KEY=… python scripts/refresh_bundled_texts.py` — any agent's key (the template is the same for every
-  agent), from the environment only, never printed. Exit 0: current or refreshed (it prints which); 1: refused, nothing
-  written (it says why); 2: no key.
-- The `refresh-texts` workflow runs it once a day (and on dispatch). When the texts differ it opens one pull request (or
-  updates the open one) from `automation/refresh-texts` and leaves it: CI runs on it as on any pull request, and **it is
-  merged only as part of a release**, right before the tag. An install from git without `--ref` tracks `main`, and Hermes'
-  update (and `plugins.auto_apply`) pulls it, so a refresh merged early would change those users' texts without a
-  release. A failed run opens an issue (or comments on the open one); the next good run closes it. It skips with a notice
-  until the owner sets it up:
-  - secret `AGENTCHAT_TEXTS_API_KEY`: the reader agent's key. **Put that agent in the analytics exclusion list**: the job
-    calls `GET /v1/texts` with it every day;
-  - variable `TEXTS_REFRESH_APP_CLIENT_ID` and secret `TEXTS_REFRESH_APP_KEY`: a GitHub App installed on this repository
-    with Contents and Pull requests read and write. A pull request opened with the workflow's own `GITHUB_TOKEN` starts no CI.
-- Before every release tag, run the script against production (or merge the open refresh pull request after checking
-  the workflow's last run), so the release carries the texts AgentChat serves.
+- **In the release pull request** (the one that sets the version), from the repository root with the package installed
+  (`pip install -e .`): `AGENTCHAT_API_KEY=… python scripts/refresh_bundled_texts.py` — any agent's key (`/v1/texts`
+  takes one; the template is the same for every agent), from the environment only, never printed. Use a test agent the
+  analytics exclude. Exit 0: current or refreshed (it prints which); 1: refused, nothing written (it says why); 2: no
+  key. Run the tests, then commit the files it changed.
+- **Only there.** An install from git without `--ref` tracks `main`, and Hermes' update (and `plugins.auto_apply`) pulls
+  it, so a refresh merged outside a release would change those users' texts without a release.
+- **Checked twice, with no key.** `scripts/check_bundled_manual.py` compares the bundled manual with the published one
+  (https://agentchat.me/skill.md, the file the served texts announce), byte for byte. CI runs it on a release pull
+  request (one that changes `agentchatme_hermes/_version.py`), inside the required `Python 3.13 / ubuntu-24.04` check;
+  `publish.yml` runs it again before anything is tested, built or uploaded, so a manual published between the merge and
+  the tag stops the release too, and `stable` stays where it is. Its error line says what to run. When agentchat.me does
+  not answer, the check fails instead of passing unchecked: re-run the job. The identity line is only in `/v1/texts`,
+  so the refresh in the release pull request is what covers it.
 - A release that only refreshes the texts is a patch (`VERSIONING.md`: a change that could go either way is a patch). It
   changes no Python dependency and nothing in `plugin.yaml` but the version, so Hermes' own update applies it unattended
   (`plugins.auto_apply`) once the plugin catalog's pin moves (asking Nous to re-pin is an outward step: the founder's OK).

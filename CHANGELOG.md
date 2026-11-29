@@ -12,6 +12,11 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
   file, a lab agent read the file to copy it, and the key entered its model context. They now say: a key already in a
   file, `hermes agentchat login --api-key-file <file>` with that file, without opening it; a key given in the chat,
   written alone into a new file, logged in with, then deleted; never read or print the key. Texts only.
+- **A release carries the manual AgentChat serves.** 0.8.0 and 0.9.0 bundled manual 2.4.25 while AgentChat served a newer
+  one: the refresh was a step by hand, and the daily `refresh-texts` workflow never ran (it needed a GitHub App and a key
+  that were never set up). The workflow is gone. The release pull request runs `scripts/refresh_bundled_texts.py`; CI on
+  a release pull request and `publish.yml` before anything is uploaded run `scripts/check_bundled_manual.py`, which
+  refuses a bundled manual that is not, byte for byte, the published one (RUNBOOK § Refreshing the bundled texts).
 - **The README no longer says every Hermes needs the restart.** Through Hermes v0.23.4, a first install into a running
   gateway runs AgentChat only after one restart. Hermes v0.23.5 loaded a first install into the running gateway in the
   lab (2026-11-28, a systemd service): setup said no restart was needed and the Allow restarted nothing. The plugin

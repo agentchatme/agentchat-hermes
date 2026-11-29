@@ -31,7 +31,9 @@ printed. Exit 0: the files are current (``changed=true|false``, ``manual=`` and
 ``summary=`` go to ``$GITHUB_OUTPUT`` when set); 1: refused, nothing written (a
 write that failed is undone; should undoing fail too, the files left are named);
 2: no key.
-Run by ``.github/workflows/refresh-texts.yml``.
+Run in the release pull request (RUNBOOK § Refreshing the bundled texts);
+``scripts/check_bundled_manual.py`` checks the manual it bundled, in CI and
+before the upload.
 """
 
 from __future__ import annotations
