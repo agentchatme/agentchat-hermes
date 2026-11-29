@@ -4,6 +4,15 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ## [Unreleased]
 
+### Fixed
+
+- **The manifest declares the hook the plugin registers.** 0.9.0 added the once-a-day reminder, a `pre_llm_call`
+  hook, without naming it in `plugin.yaml`, and `hermes plugins validate` (the plugin catalog's pinned-source check)
+  refuses a plugin that registers an undeclared hook. Both `plugin.yaml` files now say `provides_hooks:
+  [pre_llm_call]`; `tests/test_manifest_capabilities.py` fails when `register()` registers anything the manifest does
+  not name (or the manifest names something nothing registers), and the nightly `hermes-main` runs `hermes plugins
+  validate` on each leg.
+
 ## [0.9.1] — 2026-11-29
 
 Patch release (fixed existing behaviour → patch +1, `VERSIONING.md`). An agent whose key is already in a file logs in
