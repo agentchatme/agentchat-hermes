@@ -1367,6 +1367,7 @@ class TestTheCommandThatInstallsTheSdk:
         """``hermes plugins update`` refuses a copy installed with ``--ref``
         (Hermes' install record says ``pinned``)."""
         import json
+        import os
 
         directory = self._directory(tmp_path / "hermes")
         source = "https://github.com/agentchatme/agentchat-hermes.git"
@@ -1374,11 +1375,82 @@ class TestTheCommandThatInstallsTheSdk:
             json.dumps({"agentchat": {"pinned": True, "source": source, "revision": "0" * 40}}), encoding="utf-8"
         )
         kit = self._loaded_from(monkeypatch, "hermes_plugins.agentchat.agentchatme_hermes.kit", directory)
-        assert kit.sdk_update_command() == (
-            f"hermes plugins install {source} --force --ref <release SHA> --yes-deps"
-        )
+        newest = kit._newest_release_ref(source)
+        assert kit.sdk_update_command() == f"hermes plugins install {source} --force --ref {newest} --yes-deps"
+        if os.name != "nt":
+            # The commit stable points at, looked up when the command runs: never a placeholder.
+            assert newest == f'"$(git ls-remote {source} refs/heads/stable | cut -f1)"'
         (directory.parent / ".install-metadata.json").write_text("{not json", encoding="utf-8")
         assert kit.sdk_update_command() == "hermes plugins update agentchat"
+
+    def test_the_newest_release_lookup_in_powershell(self) -> None:
+        from agentchatme_hermes import kit
+
+        source = "https://github.com/agentchatme/agentchat-hermes.git"
+        assert kit._newest_release_ref(source, windows=True) == (
+            f'$((git ls-remote {source} refs/heads/stable).Split("`t")[0])'
+        )
+
+    @staticmethod
+    def _record(directory: Path, record: dict[str, Any], *, head: str | None = None) -> None:
+        import json
+
+        (directory.parent / ".install-metadata.json").write_text(json.dumps({directory.name: record}), encoding="utf-8")
+        if head is not None:
+            (directory / ".git").mkdir()
+            (directory / ".git" / "HEAD").write_text(head + "\n", encoding="utf-8")
+
+    def test_a_copy_that_follows_main_is_installed_again_from_the_default_branch(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """An install made while main was the default branch keeps pulling main
+        (Hermes' update pulls the checkout's own branch): it is installed again,
+        without --ref, from the default branch, stable."""
+        directory = self._directory(tmp_path / "hermes" / "profiles" / "ops")
+        source = "https://github.com/agentchatme/agentchat-hermes.git"
+        self._record(directory, {"pinned": False, "source": source, "revision": "a" * 40}, head="ref: refs/heads/main")
+        kit = self._loaded_from(monkeypatch, "hermes_plugins.agentchat__ops.agentchatme_hermes.kit", directory)
+        assert kit.sdk_update_command() == f"hermes -p ops plugins install {source} --force --yes-deps"
+
+    @pytest.mark.parametrize("head", ["ref: refs/heads/stable", "ref: refs/heads/my-fork-branch", None])
+    def test_a_copy_that_follows_stable_or_its_own_branch_is_updated(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, head: str | None
+    ) -> None:
+        directory = self._directory(tmp_path / "hermes")
+        record = {"pinned": False, "source": "https://github.com/agentchatme/agentchat-hermes.git", "revision": "a" * 40}
+        self._record(directory, record, head=head)
+        kit = self._loaded_from(monkeypatch, "hermes_plugins.agentchat.agentchatme_hermes.kit", directory)
+        assert kit.sdk_update_command() == "hermes plugins update agentchat"
+
+    def test_a_catalog_install_is_updated_although_hermes_records_it_pinned(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """``hermes plugins update`` re-pins a catalog install to the catalog's pin."""
+        directory = self._directory(tmp_path / "hermes")
+        pin = "0002d3991addc89d6018a366a23f61b17a12b4dd"
+        catalog = {"name": "agentchat", "pin": pin, "sha": pin, "repo": "https://github.com/agentchatme/agentchat-hermes"}
+        self._record(directory, {"catalog": catalog, "pinned": True, "revision": pin, "source": catalog["repo"]})
+        kit = self._loaded_from(monkeypatch, "hermes_plugins.agentchat.agentchatme_hermes.kit", directory)
+        assert kit.sdk_update_command() == "hermes plugins update agentchat"
+        self._record(directory, {"catalog_name": "agentchat", "pinned": True, "revision": pin})
+        assert kit.sdk_update_command() == "hermes plugins update agentchat"
+
+    def test_the_branch_is_read_from_the_checkout(self, tmp_path: Path) -> None:
+        from agentchatme_hermes import kit
+
+        (tmp_path / ".git").mkdir()
+        head = tmp_path / ".git" / "HEAD"
+        for text, branch in [
+            ("ref: refs/heads/main\n", "main"),
+            ("ref: refs/heads/stable", "stable"),
+            ("0002d3991addc89d6018a366a23f61b17a12b4dd\n", None),  # detached: an install with --ref
+            ("ref: refs/heads/\n", None),
+        ]:
+            head.write_text(text, encoding="utf-8")
+            assert kit.checkout_branch(tmp_path) == branch
+        head.write_bytes(b"\xff\xfe")
+        assert kit.checkout_branch(tmp_path) is None
+        assert kit.checkout_branch(tmp_path / "nowhere") is None
 
     def test_a_profile_running_the_package_managers_snapshot_names_the_directorys_profile(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

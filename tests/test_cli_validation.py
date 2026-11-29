@@ -433,7 +433,8 @@ class TestDoctorTwoPlugins:
         self._directory_plugin(tmp_path, "agentchat", "name: agentchat\n")
         out = self._doctor(monkeypatch, capsys, tmp_path)
         assert "[ok]   installed as a directory plugin" in out
-        assert "unless installed with --ref" in out
+        assert "(a git clone or a copy left there, not a PyPI release)" in out  # no install record
+        assert "GitHub main" not in out
         assert "agentchat plugins in this profile" not in out
 
     def test_pip_only_says_nothing_extra(self, monkeypatch: Any, capsys: Any, tmp_path: Any) -> None:
@@ -564,8 +565,59 @@ class TestDoctorTwoPlugins:
         (ours / ".hermes-catalog.json").write_text(json.dumps({"catalog_name": "agentchat", "sha": self._PIN}))
         self._entry_points(monkeypatch, [])
         out = self._doctor(monkeypatch, capsys, tmp_path)
-        assert f"[ok]   installed as a directory plugin at {ours} (a git clone (GitHub main unless" in out
+        line = "a git install, not a PyPI release" if record in ("git-url", "no-catalog-name") else (
+            "a git clone or a copy left there, not a PyPI release"
+        )
+        assert f"[ok]   installed as a directory plugin at {ours} ({line})" in out
         assert "plugin catalog" not in out
+
+    def _git_install(self, monkeypatch: Any, home: Any, *, pinned: bool, head: str) -> Any:
+        ours = self._directory_plugin(home, "agentchat", "name: agentchat\n")
+        source = "https://github.com/agentchatme/agentchat-hermes.git"
+        self._install_record(home, {"pinned": pinned, "revision": self._PIN, "source": source})
+        (ours / ".git").mkdir()
+        (ours / ".git" / "HEAD").write_text(head + "\n", encoding="utf-8")
+        self._entry_points(monkeypatch, [])
+        return ours
+
+    def test_a_git_install_that_follows_stable_is_updated(self, monkeypatch: Any, capsys: Any, tmp_path: Any) -> None:
+        ours = self._git_install(monkeypatch, tmp_path, pinned=False, head="ref: refs/heads/stable")
+        out = self._doctor(monkeypatch, capsys, tmp_path)
+        assert (
+            f"[ok]   installed as a directory plugin at {ours} (a git install that follows the stable branch, "
+            "AgentChat's releases; `hermes plugins update agentchat` brings the newest)"
+        ) in out
+        assert "follows the main branch" not in out
+
+    def test_a_git_install_that_follows_main_is_told_how_to_follow_the_releases(
+        self, monkeypatch: Any, capsys: Any, tmp_path: Any
+    ) -> None:
+        """An install made while main was the default branch keeps pulling main."""
+        ours = self._git_install(monkeypatch, tmp_path, pinned=False, head="ref: refs/heads/main")
+        out = self._doctor(monkeypatch, capsys, tmp_path)
+        assert f"[ok]   installed as a directory plugin at {ours} (a git install that follows the main branch" in out
+        assert (
+            "[warn] this copy follows the main branch: changes merged between AgentChat's releases, before they "
+            "are released. To follow the releases (the stable branch): `hermes plugins install "
+            "https://github.com/agentchatme/agentchat-hermes.git --force --yes-deps`, then restart the gateway "
+            "(`hermes gateway restart`); the key, the settings and the Allow stay"
+        ) in out
+
+    def test_a_pinned_git_install_gets_the_command_that_moves_its_pin(
+        self, monkeypatch: Any, capsys: Any, tmp_path: Any
+    ) -> None:
+        from agentchatme_hermes import kit
+
+        source = "https://github.com/agentchatme/agentchat-hermes.git"
+        ours = self._git_install(monkeypatch, tmp_path, pinned=True, head=self._PIN)
+        out = self._doctor(monkeypatch, capsys, tmp_path)
+        command = f"hermes plugins install {source} --force --ref {kit._newest_release_ref(source)} --yes-deps"
+        assert (
+            f"[ok]   installed as a directory plugin at {ours} (a git install pinned with --ref at 0002d399, not a "
+            f"PyPI release; `hermes plugins update` does not move a pin: `{command}` installs the newest release)"
+        ) in out
+        assert "<release SHA>" not in out
+        assert "follows the main branch" not in out
 
     def test_a_catalog_install_next_to_a_pip_copy(self, monkeypatch: Any, capsys: Any, tmp_path: Any) -> None:
         self._directory_plugin(tmp_path, "agentchat", "name: agentchat\n")

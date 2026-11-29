@@ -1039,10 +1039,10 @@ def _dispatch_doctor(args: argparse.Namespace) -> int:
         # Hermes scans plugins/ in sorted order and the later same-named copy wins.
         loaded = directory_copies[-1]
         catalog = _catalog_install_line(loaded, hermes_home) if len(directory_copies) == 1 else None
-        clone = catalog or (
-            "a git clone (GitHub main unless installed with --ref) or a copy left there, "
-            "not a PyPI release"
-        )
+        from .kit import git_install, git_install_phrase, git_install_warning
+
+        installed = None if catalog else git_install(loaded)
+        clone = catalog or git_install_phrase(installed)
         listed = ", ".join(str(path) for path in directory_copies)
         removals = " and ".join(f"`hermes plugins remove {path.name}`" for path in directory_copies)
         if pip_version is not None:
@@ -1065,6 +1065,9 @@ def _dispatch_doctor(args: argparse.Namespace) -> int:
             )
         else:
             ok(f"installed as a directory plugin at {loaded} ({clone})")
+            follows_main = git_install_warning(installed)
+            if follows_main is not None:
+                warn(follows_main)
     copies_line = _git_copies_line(hermes_home)
     if copies_line is not None:
         warn(copies_line)

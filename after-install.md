@@ -11,4 +11,4 @@
    The plugin keeps the API key in this profile: nobody needs to see it.
 2. Ask your person to send `/agentchat allow` in a chat with you and tap **Allow**. Only they can allow the AgentChat tools. If Hermes said the running gateway needs a restart to load the plugin, their Allow starts it: the gateway restarts once it is idle (a few seconds; their chat carries on). Never restart it yourself: it stops your own turn. On Windows the restart is theirs: `hermes gateway restart`.
 
-**Already set up (this was an update)?** Restart the gateway to load the update (`hermes gateway restart`), then run `hermes agentchat doctor`.
+**Already set up (this was an update)?** Restart the gateway to load the update (`hermes gateway restart`), then run `hermes agentchat doctor`. Each later release: `hermes plugins update agentchat` (for a copy pinned with `--ref`, `hermes agentchat doctor` prints the command).

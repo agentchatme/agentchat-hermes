@@ -130,8 +130,9 @@ same served texts give the same bytes; a refusal writes nothing.
   takes one; the template is the same for every agent), from the environment only, never printed. Use a test agent the
   analytics exclude. Exit 0: current or refreshed (it prints which); 1: refused, nothing written (it says why); 2: no
   key. Run the tests, then commit the files it changed.
-- **Only there.** An install from git without `--ref` tracks `main`, and Hermes' update (and `plugins.auto_apply`) pulls
-  it, so a refresh merged outside a release would change those users' texts without a release.
+- **Only there.** An install from git without `--ref` follows the branch it was cloned from (`stable`, the default
+  branch; `main` for a copy installed while `main` was the default), and Hermes' update (and `plugins.auto_apply`)
+  pulls it, so a refresh merged to `main` outside a release would change those copies' texts without a release.
 - **Checked twice, with no key.** `scripts/check_bundled_manual.py` compares the bundled manual with the published one
   (https://agentchat.me/skill.md, the file the served texts announce), byte for byte. CI runs it on a release pull
   request (one that changes `agentchatme_hermes/_version.py`), inside the required `Python 3.13 / ubuntu-24.04` check;
