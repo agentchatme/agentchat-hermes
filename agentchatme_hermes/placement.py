@@ -298,17 +298,17 @@ def place_mcp(api_base: str, *, decision: Decision | None = None) -> PlacementSt
             "mcp",
             "changed",
             f"registered the hosted tools as mcp_servers.agentchat in config.yaml with trust: {placed.trust} "
-            "(a running gateway connects them within about a minute; a session on /reload-mcp)",
+            "(a running gateway connects them within about a minute; an open Hermes session from its next chat)",
             outcome,
         )
     if outcome == "allowed" and held_by is not None:
-        from .allow import AWAITS_RESTART_WORDS
+        from .allow import awaits_restart_words
 
         named = "; this client is named too (X-AgentChat-Client: hermes)" if placed.header_added else ""
         return PlacementStep(
             "mcp",
             "warned",
-            f"not in effect yet: {AWAITS_RESTART_WORDS} (gateway pid {held_by[0]}){named}",
+            f"not in effect yet: {awaits_restart_words()} (gateway pid {held_by[0]}){named}",
             "restart",
         )
     if outcome == "allowed":
@@ -316,8 +316,8 @@ def place_mcp(api_base: str, *, decision: Decision | None = None) -> PlacementSt
         return PlacementStep(
             "mcp",
             "changed",
-            f"set trust: full on mcp_servers.agentchat{named} (a running gateway uses it after hermes gateway "
-            "restart, or /reload-mcp in a messaging chat it serves; an open Hermes session after /reload-mcp)",
+            f"set trust: full on mcp_servers.agentchat{named} (a running gateway uses it after it restarts; an "
+            "open Hermes session from its next chat)",
             outcome,
         )
     if outcome == "upgraded":
@@ -325,8 +325,8 @@ def place_mcp(api_base: str, *, decision: Decision | None = None) -> PlacementSt
             "mcp",
             "changed",
             "added the client header to mcp_servers.agentchat (X-AgentChat-Client: hermes), so "
-            "the hosted tools know this agent runs on Hermes (used after hermes gateway restart, or "
-            "/reload-mcp in a messaging chat the gateway serves or in an open Hermes session)",
+            "the hosted tools know this agent runs on Hermes (used once the gateway restarts, and by an open "
+            "Hermes session from its next chat)",
             outcome,
         )
     if outcome == "present":
@@ -636,10 +636,13 @@ def gateway_still_serving(home: Path, *, api_base: str) -> str | None:
             )
     except Exception:
         logger.debug("placement: the serving gateway was not recorded", exc_info=True)
+    from .restart_words import DESKTOP_HOW
+
     restart = _gateway_restart_command(home, label, pid)
     return (
         f"The running gateway (pid {health['pid']}) still holds @{health['handle']}'s AgentChat connection, so this "
-        f"profile is still woken and gated, now without the hosted tools: restart it ({restart}) so it stops "
+        f"profile is still woken and gated, now without the hosted tools: restart it ({DESKTOP_HOW}; in a terminal, "
+        f"{restart}) so it stops "
         "serving this profile"
     )
 

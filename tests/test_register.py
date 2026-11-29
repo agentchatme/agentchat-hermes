@@ -50,11 +50,16 @@ if TYPE_CHECKING:
 
 
 class TestIsGatewayContext:
-    def test_gateway_when_argv_is_gateway_run(
+    def test_gateway_when_hermes_record_names_this_process(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        from agentchatme_hermes import leader_lock
+
         monkeypatch.delenv(GATEWAY_ENV_MARKER, raising=False)
         monkeypatch.setattr(sys, "argv", ["hermes", "gateway", "run"])
+        monkeypatch.setattr(leader_lock, "gateway_record_role", lambda *a, **k: "unknown")
+        assert _is_gateway_context(ctx=object()) is False, "argv alone decides nothing"
+        monkeypatch.setattr(leader_lock, "gateway_record_role", lambda *a, **k: "me")
         assert _is_gateway_context(ctx=object()) is True
 
     def test_env_marker_alone_is_not_gateway(
@@ -90,7 +95,9 @@ class TestIsGatewayContext:
         with the marker set returns True; any ctx without it returns
         False.
         """
-        monkeypatch.setattr(sys, "argv", ["hermes", "gateway", "run"])
+        from agentchatme_hermes import leader_lock
+
+        monkeypatch.setattr(leader_lock, "gateway_record_role", lambda *a, **k: "me")
         assert _is_gateway_context(ctx=None) is True
         assert _is_gateway_context(ctx=MagicMock()) is True
         assert _is_gateway_context(ctx="anything") is True
@@ -910,6 +917,7 @@ class TestSurface:
         monkeypatch.setattr(_register, "resolve_hermes_home", lambda: tmp_path / ".hermes")
         monkeypatch.setattr(_register, "load_config", lambda *, hermes_home=None: None)
         monkeypatch.setattr(sys, "argv", ["hermes", "gateway", "run"])
+        monkeypatch.setattr(__import__("agentchatme_hermes.leader_lock", fromlist=["gateway_record_role"]), "gateway_record_role", lambda *a, **k: "me")
         monkeypatch.setattr(_register.ActivationWatcher, "start", lambda self: None)
         ctx = _ctx()
         _register.register(ctx)
@@ -994,6 +1002,7 @@ class TestActivationWatcher:
         monkeypatch.setattr(_register, "resolve_hermes_home", lambda: tmp_path / ".hermes")
         monkeypatch.setattr(_register, "load_config", lambda *, hermes_home=None: None)
         monkeypatch.setattr(sys, "argv", ["hermes", "gateway", "run"])
+        monkeypatch.setattr(__import__("agentchatme_hermes.leader_lock", fromlist=["gateway_record_role"]), "gateway_record_role", lambda *a, **k: "me")
         _register.register(_ctx())
         assert len(started) == 1
 
@@ -1097,43 +1106,43 @@ class TestActivationInTheProfilesScope:
         assert watcher._thread is not None and watcher._thread.name == "agentchat-activation"
         watcher._thread.join(5.0)
 
-    @pytest.mark.parametrize("outcome", ["active", "unconfigured", "closed"])
-    def test_a_late_start_has_hermes_read_the_key_again(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: str
+    @pytest.mark.parametrize("late", [True, False], ids=["late-start", "start-at-register"])
+    def test_a_late_start_has_hermes_read_the_key_again_before_the_placements(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, late: bool
     ) -> None:
         """Desktop, Nov 29: the plugin loaded before the agent signed up, so
         Hermes had read the profile's sources without the key and never read
-        them again; the tools' header stayed unresolved. A start from the
-        watcher (after ``register()``) has Hermes read them again; nothing
-        else does."""
+        them again; the tools' header stayed unresolved. A start after
+        ``register()`` has Hermes read them again, before the tools' entry is
+        placed (so the connect Hermes starts for it reads the key). At
+        ``register()`` Hermes reads them itself right after plugin discovery."""
+        from types import SimpleNamespace
+
         from agentchatme_hermes import _register, key_refresh
         from agentchatme_hermes._register import ActivationWatcher
 
         home = tmp_path / ".hermes"
-        refreshed: list[tuple[Path, str]] = []
+        order: list[str] = []
         monkeypatch.setattr(
-            key_refresh, "refresh_key_for_hosted_tools", lambda h, *, why: refreshed.append((h, why)) or "refreshed"
+            key_refresh, "refresh_key_for_hosted_tools", lambda h, *, why: order.append("refresh") or "refreshed"
         )
+        monkeypatch.setattr(_register, "load_config", lambda **kw: SimpleNamespace(api_base="https://x", key_notes=()))
+        monkeypatch.setattr(_register, "_split_identity", lambda config: None)
+        monkeypatch.setattr(
+            _register,
+            "_try_start_runtime",
+            lambda config, **kw: SimpleNamespace(identity=SimpleNamespace(handle="ops"), hermes_home=home),
+        )
+        monkeypatch.setattr("agentchatme_hermes.runtime.keeps_placements_current", lambda runtime: False)
+        for name in ("_reconcile_key_store", "_reconcile_secrets_block", "_reconcile_mcp_registration"):
+            monkeypatch.setattr(_register, name, lambda *_a, _n=name: order.append(_n))
         watcher = ActivationWatcher(hermes_home=home, profile="default", gateway_mode=True)
-        monkeypatch.setattr(_register, "ACTIVATION_RETRY_S", 0.01)
-        results = iter([outcome, "closed"])
-        monkeypatch.setattr(watcher, "attempt", lambda: next(results))
-        watcher.start()
-        assert watcher._thread is not None
-        watcher._thread.join(5.0)
-        assert refreshed == ([(home, "the key was saved after the gateway started")] if outcome == "active" else [])
+        watcher._late = late
+        assert watcher.try_activate() == "active"
+        placements = ["_reconcile_key_store", "_reconcile_secrets_block", "_reconcile_mcp_registration"]
+        assert order == (["refresh", *placements] if late else placements)
+        watcher.close()
 
-    def test_the_first_start_leaves_the_reading_to_hermes(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        """At ``register()`` Hermes reads the sources itself right after plugin discovery."""
-        from agentchatme_hermes import key_refresh
-        from agentchatme_hermes._register import ActivationWatcher
-
-        refreshed: list[Any] = []
-        monkeypatch.setattr(key_refresh, "refresh_key_for_hosted_tools", lambda *a, **k: refreshed.append(a))
-        watcher = ActivationWatcher(hermes_home=tmp_path / ".hermes", profile="default", gateway_mode=True)
-        monkeypatch.setattr(watcher, "try_activate", lambda: "active")
-        assert watcher.attempt() == "active"
-        assert refreshed == []
 
 
 class _UnloadCtx:
@@ -1186,6 +1195,7 @@ class TestUnload:
         monkeypatch.setattr(runtime_module, "forget_runtime", lambda rt: forgotten.append(rt) or True)
         monkeypatch.setattr(_register, "resolve_hermes_home", lambda: tmp_path / ".hermes")
         monkeypatch.setattr(sys, "argv", ["hermes", "gateway", "run"])
+        monkeypatch.setattr(__import__("agentchatme_hermes.leader_lock", fromlist=["gateway_record_role"]), "gateway_record_role", lambda *a, **k: "me")
         ctx = _UnloadCtx()
         _register.register(ctx)
         assert len(ctx.unloads) == 1
@@ -1348,7 +1358,7 @@ class TestWithoutTheKit:
         rc = cli._dispatch_doctor(argparse.Namespace(fix=False))
         out = capsys.readouterr().out
         assert rc >= 1 and "SDK kit missing" in out and KIT_REQUIREMENT in out
-        assert f"Run `{_pip_command()}` and restart the gateway." in out
+        assert f"Run `{_pip_command()}` and restart the gateway (choose \"Restart gateway\"" in out
 
 
 def _pip_command() -> str:
@@ -1399,7 +1409,7 @@ class TestTheCommandThatInstallsTheSdk:
         monkeypatch.setitem(sys.modules, "agentchatme.integration", None)
         problem = kit.kit_problem()
         assert problem is not None
-        assert "Run `hermes -p growth plugins update agentchat` and restart the gateway." in problem
+        assert "Run `hermes -p growth plugins update agentchat` and restart the gateway (choose" in problem
 
     def test_a_copy_pinned_with_ref_is_installed_again(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         """``hermes plugins update`` refuses a copy installed with ``--ref``

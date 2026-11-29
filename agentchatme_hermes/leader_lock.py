@@ -172,36 +172,116 @@ _GATEWAY_RUN_ARGV_TOKENS = ("gateway", "run")
 def is_hermes_gateway_process() -> bool:
     """Return ``True`` iff this process is the long-lived Hermes gateway.
 
-    The only signal is argv: the operator invoked ``hermes gateway run``
-    (or ``hermes gateway`` with no subcommand, or either with flags).
-    It is reliable at ``register()`` time, which matters because Hermes
-    calls ``discover_plugins()`` in ``hermes_cli/main.py`` **before**
-    ``gateway/run.py`` sets ``_HERMES_GATEWAY=1``.
+    One rule, whatever started the process (``gateway run``, a ``gateway
+    restart`` that becomes the gateway itself, ``--replace``, Desktop's
+    ``gateway ensure``, a service unit): this process is the one Hermes' own
+    gateway record names — ``<home>/gateway.pid`` (``gateway/status.py``
+    ``_build_pid_record``, the same on v0.23.2 to ``main``) says ``kind:
+    hermes-gateway`` with this pid and this start time
+    (:func:`gateway_record_role`). argv is logged, never decided on. Every
+    supported Hermes writes the record, so there is no argv fallback.
 
-    The env marker is deliberately *not* sufficient on its own any more.
-    Every child Python the gateway spawns inherits it, and a child that
-    became a leader candidate could win the lock while the real gateway
-    restarted, connect, drain and acknowledge the backlog into its own
-    memory, then exit — losing those messages. Field logs from a fleet
-    in October 2026 showed exactly that pattern (eleven connects in
-    thirty minutes from short-lived processes, deliveries never seen).
-    A process that has the marker but is not ``hermes gateway run`` is
-    logged at DEBUG and treated as a follower.
+    Hermes writes the record after plugin discovery (``hermes_cli/main.py``
+    discovers plugins, then ``gateway/run_bootstrap.py`` writes it), so at
+    ``register()`` even ``gateway run`` is not named yet: the role is checked
+    again continuously (:func:`._register.watch_role`), and a process becomes
+    a candidate the moment Hermes names it — or stops being one when the
+    record names another gateway.
+
+    The env marker is deliberately *not* sufficient on its own. Every child
+    Python the gateway spawns inherits it, and a child that became a leader
+    candidate could win the lock while the real gateway restarted, connect,
+    drain and acknowledge the backlog into its own memory, then exit — losing
+    those messages. Field logs from a fleet in October 2026 showed exactly that
+    pattern (eleven connects in thirty minutes from short-lived processes,
+    deliveries never seen). A child is never the pid in the record, so it
+    stays a follower.
 
     A ``True`` return makes this process a *candidate*. The file-lock
     layer (:func:`try_acquire_ws_leader_lock`) is the arbiter: one live
     socket per account.
     """
-    if _argv_matches_gateway_run(sys.argv):
-        return True
-    if os.environ.get(GATEWAY_ENV_MARKER) == GATEWAY_ENV_VALUE:
+    role = gateway_record_role()
+    if role != "me" and os.environ.get(GATEWAY_ENV_MARKER) == GATEWAY_ENV_VALUE:
         logger.debug(
-            "leader_lock: %s=1 inherited by a process that is not `hermes "
-            "gateway run` (argv=%r) — follower mode",
+            "leader_lock: %s=1 in a process Hermes' gateway record does not name (argv=%r, gateway run: %s) — "
+            "follower mode",
             GATEWAY_ENV_MARKER,
             sys.argv[:4],
+            _argv_matches_gateway_run(sys.argv),
         )
-    return False
+    return role == "me"
+
+
+GATEWAY_RECORD_FILENAME = "gateway.pid"
+GATEWAY_RECORD_KIND = "hermes-gateway"
+
+
+def _record_homes() -> list[Path]:
+    """Where a gateway serving this process's profile keeps its record: the
+    profile's home (its own gateway) and the Hermes root (the default
+    profile's gateway, which serves every profile when it multiplexes)."""
+    from .profile_scope import hermes_root_of, resolve_hermes_home
+
+    try:
+        home = resolve_hermes_home()
+    except Exception:
+        return []
+    homes = [home]
+    root = hermes_root_of(home)
+    if root != home:
+        homes.append(root)
+    return homes
+
+
+def _own_start_time(pid: int) -> int | None:
+    """This process's start time as Hermes writes it into the record."""
+    try:
+        from gateway.status import get_process_start_time  # type: ignore[import-not-found]
+    except Exception:
+        return None
+    try:
+        value = get_process_start_time(pid)
+    except Exception:
+        return None
+    return value if isinstance(value, int) else None
+
+
+Role = Literal["me", "other", "unknown"]
+
+
+def gateway_record_role(pid: int | None = None, homes: list[Path] | None = None) -> Role:
+    """What Hermes' gateway record says about ``pid`` (this process): ``me``
+    (it names this pid, kind ``hermes-gateway``, and a start time, if any,
+    that is this process's), ``other`` (a readable gateway record names
+    another process), ``unknown`` (no readable record: none written yet, one
+    being rewritten). A start time that differs from this process's (a stale
+    record whose pid was reused) is ``other``. Read only; never raises."""
+    import json
+
+    me = os.getpid() if pid is None else pid
+    role: Role = "unknown"
+    for home in _record_homes() if homes is None else homes:
+        try:
+            record = json.loads((home / GATEWAY_RECORD_FILENAME).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict) or record.get("kind") != GATEWAY_RECORD_KIND:
+            continue
+        named = record.get("pid")
+        if not isinstance(named, int) or isinstance(named, bool):
+            continue
+        theirs = record.get("start_time")
+        ours = _own_start_time(me) if named == me else None
+        if named == me and not (isinstance(theirs, int) and isinstance(ours, int) and theirs != ours):
+            return "me"
+        role = "other"
+    return role
+
+
+def named_by_gateway_record(pid: int | None = None, homes: list[Path] | None = None) -> bool:
+    """Does Hermes' gateway record name ``pid`` (this process) as the gateway?"""
+    return gateway_record_role(pid, homes) == "me"
 
 
 # Flags that take a value and may sit between ``gateway`` and ``run``

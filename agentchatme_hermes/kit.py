@@ -67,8 +67,19 @@ def kit_problem() -> str | None:
     return None
 
 
-def sdk_update_sentence(then: str = "restart the gateway") -> str:
-    """``Run `<command>` and <then>.``: :func:`sdk_update_command` in a sentence."""
+def _restart_how() -> str:
+    from . import restart_words
+
+    return restart_words.how()
+
+
+def sdk_update_sentence(then: str | None = None) -> str:
+    """``Run `<command>` and <then>.``: :func:`sdk_update_command` in a sentence (by default, then
+    restart the gateway, said both ways: :mod:`.restart_words`)."""
+    if then is None:
+        from . import restart_words
+
+        then = "restart the gateway (" + restart_words.how() + ")"
     return f"Run `{sdk_update_command()}` and {then}."
 
 
@@ -200,7 +211,7 @@ def git_install_warning(install: GitInstall | None) -> str | None:
     return (
         f"this copy follows the {_WORK_BRANCH} branch: changes merged between AgentChat's releases, "
         f"before they are released. To follow the releases (the {RELEASE_BRANCH} branch): "
-        f"`{newest_release_command(install)}`, then restart the gateway (`hermes gateway restart`); "
+        f"`{newest_release_command(install)}`, then restart the gateway ({_restart_how()}); "
         "the key, the settings and the Allow stay"
     )
 

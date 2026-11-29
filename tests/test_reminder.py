@@ -100,7 +100,7 @@ class TestWhatItSays:
         monkeypatch.setattr(placement, "gateway_cannot_load", lambda home: True)
         monkeypatch.setattr(gateway_restart, "restart_state", lambda home: state)
         text = reminder.reminder_text(profile_home(), api_base=_BASE)
-        assert text == reminder.REMIND_RESTART.format(who="@alice")
+        assert text == reminder.REMIND_RESTART.format(who="@alice", how=__import__("agentchatme_hermes.restart_words", fromlist=["how"]).how())
         assert "Never restart it yourself" in text and "hermes gateway restart" in text
 
 

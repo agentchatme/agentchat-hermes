@@ -45,6 +45,8 @@ if TYPE_CHECKING:
 ONE = api_key("agent_one")
 TWO = api_key("agent_two")
 
+D = 'choose "Restart gateway" in Hermes Desktop (Cmd+K; Ctrl+K on Windows and Linux)'
+
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -843,7 +845,7 @@ class TestLogoutWithAGatewayRunning:
         health = health_path_for(lock)
         note = (
             f"The running gateway (pid {os.getpid()}) still holds @alice's AgentChat connection, so this profile "
-            "is still woken and gated, now without the hosted tools: restart it (`hermes gateway restart`) so it "
+            "is still woken and gated, now without the hosted tools: restart it (choose \"Restart gateway\" in Hermes Desktop (Cmd+K; Ctrl+K on Windows and Linux); in a terminal, `hermes gateway restart`) so it "
             "stops serving this profile."
         )
 
@@ -882,10 +884,10 @@ class TestLogoutWithAGatewayRunning:
         [
             # MS-F17: a multiplexing gateway (the default profile's) holds the socket:
             # `hermes -p growth gateway restart` reconnects only Hermes' adapters there.
-            (4242, "restart it (`hermes gateway restart`: the default profile's gateway serves this profile)"),
-            (1111, "restart it (`hermes -p growth gateway restart`: this profile's own gateway)"),
-            (None, "restart it (`hermes gateway restart` when the default profile's gateway serves this profile, "
-                   "else `hermes -p growth gateway restart`)"),
+            (4242, f"restart it ({D}; in a terminal, `hermes gateway restart`: the default profile's gateway serves this profile)"),
+            (1111, f"restart it ({D}; in a terminal, `hermes -p growth gateway restart`: this profile's own gateway)"),
+            (None, f"restart it ({D}; in a terminal, `hermes gateway restart` when the default profile's gateway serves this "
+                   "profile, else `hermes -p growth gateway restart`)"),
         ],
         ids=["served-by-the-default-gateway", "own-gateway", "cannot-tell"],
     )

@@ -125,7 +125,7 @@ class TestEditMenuAllow:
         wizard._allow_tools_flow("alice", print_info=lambda t: None, print_warning=lambda t: None)
         out = capsys.readouterr().out
         assert placed == ["yes"]
-        assert "✓ AgentChat tools allowed" in out and "/reload-mcp" in out
+        assert "✓ AgentChat tools allowed" in out and "from its next chat" in out
 
     def test_a_yes_applied_in_two_steps_says_how_long(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

@@ -1204,37 +1204,84 @@ def test_the_startup_path_puts_the_key_where_the_tools_header_reads_it(
     assert not (_hermes_home / ".env").exists() or key not in (_hermes_home / ".env").read_text(encoding="utf-8")
 
 
+def _late_key(home: Path, registry: Any, key: str) -> None:
+    from agentchatme_hermes import key_source, key_store
+
+    (home / "config.yaml").write_text(_SECRETS_BLOCK, encoding="utf-8")
+    constants = _import("hermes_constants")
+    registry.register_source(key_source.build_key_source(), scope=constants.hermes_home_key(home))
+    key_store.write_store(home, api_key=key, handle="x", api_base="https://api.agentchat.me")
+
+
+_ENTRY = {"url": "https://example.invalid/mcp", "headers": {"Authorization": "Bearer ${AGENTCHAT_API_KEY}"}}
+
+
 def test_a_key_saved_after_hermes_read_the_sources_reaches_the_tools_header(
     _hermes_home: Path, _source_registry: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Hermes Desktop, Nov 29: the plugin loaded before the agent signed up.
     After the key was saved, Hermes' per-profile load read the sources first
-    (it keeps a per-profile copy and marks the home read, the environment
-    untouched), so the process load the gateway's MCP reconcile runs read
-    nothing again and ``Bearer ${AGENTCHAT_API_KEY}`` stayed unresolved until a
-    restart. The plugin's re-read (Hermes' own post-discovery sequence) fixes
-    it, in the order the gateway ran it."""
+    (a per-profile copy, the home marked read, the environment untouched), so
+    the process load the gateway's MCP reconcile runs read nothing again and
+    the connect failed on the unset variable — through Hermes' own MCP config
+    path, with its own error class. The plugin's re-read (Hermes' own
+    post-discovery sequence) fixes it."""
     from fake_keys import api_key
 
-    from agentchatme_hermes import key_refresh, key_source, key_store
+    from agentchatme_hermes import key_refresh
 
     key = api_key("contract_late_key_value")
     monkeypatch.setenv("AGENTCHAT_API_KEY", "")
     monkeypatch.delenv("AGENTCHAT_API_KEY")
-    (_hermes_home / "config.yaml").write_text(_SECRETS_BLOCK, encoding="utf-8")
-    constants = _import("hermes_constants")
-    _source_registry.register_source(key_source.build_key_source(), scope=constants.hermes_home_key(_hermes_home))
     env_loader = _import("hermes_cli.env_loader")
     env_loader.reset_secret_source_cache(_hermes_home)
-    key_store.write_store(_hermes_home, api_key=key, handle="x", api_base="https://api.agentchat.me")
+    _late_key(_hermes_home, _source_registry, key)
     env_loader.hydrate_profile_secret_sources(_hermes_home)  # the per-profile load ran first
     env_loader.load_hermes_dotenv(hermes_home=_hermes_home)  # what the MCP reconcile runs
-    expand = _import("hermes_cli.config")._expand_env_vars
-    # Unresolved here on v0.23.2 to main of 2026-11-29 (the latch); a Hermes
-    # that fixes it resolves it already, and the re-read must keep it so.
+    config = _import("tools.mcp_tool_config")
+    with pytest.raises(ValueError) as unset:
+        config._require_rendered_remote("agentchat", config._interpolate_env_vars(_ENTRY))
+    assert getattr(unset.value, "failure_class", None) == key_refresh.MISSING_CREDENTIALS
+    assert key_refresh.is_missing_key_cause(str(unset.value)), "Hermes' words, the fallback, still match"
     with _home_override(_hermes_home):
         assert key_refresh.refresh_key_for_hosted_tools(_hermes_home, why="contract") == "refreshed"
-    assert expand("Bearer ${AGENTCHAT_API_KEY}") == f"Bearer {key}"
+        assert key_refresh.refresh_key_for_hosted_tools(_hermes_home, why="contract") == "visible", "no second reset"
+    rendered = config._require_rendered_remote("agentchat", config._interpolate_env_vars(_ENTRY))
+    assert rendered["headers"]["Authorization"] == f"Bearer {key}"
+
+
+def test_a_routed_profiles_re_read_stays_in_its_own_scope(
+    _hermes_home: Path, _source_registry: Any, _multiplexed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a gateway serving several profiles, the re-read for profile b fills b's
+    own copy only: the process environment gets neither b's key nor any line of
+    b's .env, and the launch profile's copy is unchanged."""
+    from fake_keys import api_key
+
+    from agentchatme_hermes import key_refresh
+    from agentchatme_hermes.profile_scope import ProfileScope
+
+    monkeypatch.setenv("AGENTCHAT_API_KEY", "")
+    monkeypatch.delenv("AGENTCHAT_API_KEY")
+    monkeypatch.delenv("CONTRACT_B_ONLY", raising=False)
+    env_loader = _import("hermes_cli.env_loader")
+    a_key, b_key = api_key("contract_launch_a"), api_key("contract_routed_b")
+    _late_key(_hermes_home, _source_registry, a_key)
+    other = _hermes_home / "profiles" / "b"
+    other.mkdir(parents=True)
+    (other / ".env").write_text("CONTRACT_B_ONLY=b-only-value\n", encoding="utf-8")
+    env_loader.reset_secret_source_cache()
+    env_loader.load_hermes_dotenv(hermes_home=_hermes_home)
+    _multiplexed()
+    _late_key(other, _source_registry, b_key)
+    with _home_override(other):
+        scope = ProfileScope.capture(other)
+    before_a = env_loader.get_secret_source_values(_hermes_home)
+    assert scope.run(key_refresh.refresh_key_for_hosted_tools, other, why="contract") in ("refreshed", "visible")
+    assert os.environ.get("AGENTCHAT_API_KEY") != b_key
+    assert "CONTRACT_B_ONLY" not in os.environ
+    assert env_loader.get_secret_source_values(_hermes_home) == before_a
+    assert env_loader.get_secret_source_values(other).get("AGENTCHAT_API_KEY") == b_key
 
 
 def test_hermes_keeps_the_key_out_of_the_agents_commands(
@@ -1710,18 +1757,20 @@ def test_hermes_mcp_status_surface_and_the_parked_remedy() -> None:
     """``hosted_tools`` reads ``get_mcp_status()`` rows (read only, diagnostics).
     Its remedy for a parked server is true of this Hermes: a parked server
     probes itself after 300 s — again every 300 s on v0.23.2, backing off to
-    an hour since v0.23.3 — and ``/reload-mcp`` is a command a chat on the
-    gateway can send (which chats it reconnects a parked server from:
-    :func:`test_reload_mcp_reconnects_a_parked_server_only_from_a_messaging_chat`)."""
+    an hour since v0.23.3 — and the restart it names exists on every surface:
+    ``hermes gateway restart``, and the ``/restart`` command a messaging chat
+    sends (a gateway command, not CLI-only). No ``/reload-mcp``: Hermes
+    ``main`` (2026-11-29) folded it into ``/reload mcp``, and in Desktop or a
+    terminal chat it never reconnected a parked server (lab R3)."""
     from agentchatme_hermes import hosted_tools
 
     discovery = _import("tools.mcp_tool_discovery")
     assert {"configured"} <= _params(discovery.get_mcp_status)
     mcp_tool = _import("tools.mcp_tool")
     assert mcp_tool._PARKED_RETRY_INTERVAL == 300
-    remedy = hosted_tools.PARKED_REMEDY
-    assert "after 5 minutes" in remedy and "`hermes gateway restart`" in remedy
-    assert "/reload-mcp in a messaging chat" in remedy and "not in Desktop or a terminal chat" in remedy
+    remedy = hosted_tools.parked_remedy()
+    assert "after 5 minutes" in remedy and "`hermes gateway restart`" in remedy and "Restart gateway" in remedy
+    assert "reload" not in remedy
     if hasattr(mcp_tool, "_PARKED_PROBE_BACKOFF_MAX"):
         assert mcp_tool._PARKED_PROBE_BACKOFF_MAX == 3600
         assert "up to an hour" in remedy
@@ -1729,8 +1778,43 @@ def test_hermes_mcp_status_surface_and_the_parked_remedy() -> None:
         run = _import("tools.mcp_tool_server_run")
         assert "timeout=_core._PARKED_RETRY_INTERVAL" in inspect.getsource(run), "a fixed 5-minute probe"
         assert "every 5 minutes on Hermes v0.23.2" in remedy
-    command = _import("hermes_cli.commands").resolve_command("reload-mcp")
+    command = _import("hermes_cli.commands").resolve_command("restart")
     assert command is not None and not getattr(command, "cli_only", False)
+
+
+def test_the_chat_surface_is_hermes_public_answer() -> None:
+    """The restart words in a chat come from ``ctx.session_surface()``, a public
+    ``PluginContext`` method on every release the plugin accepts, and outside a
+    session it answers no surface (both ways are said)."""
+    from agentchatme_hermes import restart_words
+
+    plugins = _import("hermes_cli.plugins")
+    assert callable(getattr(plugins.PluginContext, "session_surface", None))
+    assert _import("hermes_cli.plugin_session").session_surface() == ""
+    assert restart_words.kind_of("") == "unknown"
+
+
+def test_hermes_gateway_record_names_the_process_that_runs_the_gateway(
+    _hermes_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``leader_lock.named_by_gateway_record`` reads the record Hermes writes for
+    the gateway process (``gateway.status``): its pid, kind and start time as
+    Hermes computes them, so the process Hermes names is a leader candidate
+    whatever its argv (a ``gateway restart`` that became the gateway), and a
+    record naming another pid is not."""
+    import json
+
+    from agentchatme_hermes import leader_lock
+
+    status = _import("gateway.status")
+    record = status._build_pid_record()
+    assert record["pid"] == os.getpid() and record["kind"] == leader_lock.GATEWAY_RECORD_KIND
+    (_hermes_home / leader_lock.GATEWAY_RECORD_FILENAME).write_text(json.dumps(record), encoding="utf-8")
+    assert leader_lock.named_by_gateway_record() is True
+    (_hermes_home / leader_lock.GATEWAY_RECORD_FILENAME).write_text(
+        json.dumps({**record, "pid": os.getpid() + 1}), encoding="utf-8"
+    )
+    assert leader_lock.named_by_gateway_record() is False
 
 
 class _McpStub:
@@ -1846,7 +1930,7 @@ def test_a_parked_hosted_tools_server_is_held_and_named(_hermes_home: Path) -> N
         assert state is not None and state.parked, f"Hermes parked the server: {state}"
         assert hosted_tools.hosted_tool_names() == []
         cause = hosted_tools.describe_cause(state)
-        assert cause.startswith("Hermes parked mcp_servers.agentchat") and "/reload-mcp" in cause
+        assert cause.startswith("Hermes parked mcp_servers.agentchat") and "Restart gateway" in cause
         assert hosted_tools.wait_for_hosted_tools(timeout_s=0.2, poll_s=0.05) is False
     finally:
         lifecycle.shutdown_mcp_servers()
@@ -1866,81 +1950,6 @@ def _park(home: Path, port: int) -> Any:
     state = hosted_tools.hosted_server_state()
     assert state is not None and state.parked, f"Hermes parked the server: {state}"
     return state
-
-
-def test_reload_mcp_reconnects_a_parked_server_only_from_a_messaging_chat(_hermes_home: Path) -> None:
-    """Lab R3 (L1-F07): ``PARKED_REMEDY`` names ``/reload-mcp`` only for a
-    messaging chat. Both of the gateway's reload paths, run for real against a
-    parked server that answers again (the network is back):
-
-    * a messaging chat (``/reload-mcp`` in Telegram, Discord, …) runs
-      ``GatewayTurnMixin._execute_mcp_reload``: the profile's servers torn down
-      and discovered again — the parked server is connected;
-    * Desktop and a terminal chat on the gateway send the ``reload_mcp``
-      request (``gateway/session_ancillary.py``), a config reconcile
-      (``reconcile_mcp_servers_with_config``): the parked server stays parked,
-      so Hermes refuses the reload (``mcp_servers_unavailable``).
-
-    When either changes, ``PARKED_REMEDY`` and the README / RUNBOOK change."""
-    pytest.importorskip("mcp.client.streamable_http")
-    import asyncio
-    from types import SimpleNamespace
-
-    from agentchatme_hermes import hosted_tools
-
-    discovery = _import("tools.mcp_tool_discovery")
-    lifecycle = _import("tools.mcp_tool_lifecycle")
-    ancillary = _import("gateway.session_ancillary")
-    source = inspect.getsource(ancillary.reload_mcp)
-    assert "reconcile_mcp_servers_with_config()" in source and "mcp_servers_unavailable" in source
-    assert "discover_mcp_tools" not in source and "shutdown_mcp_servers" not in source
-
-    # Desktop / a terminal chat: the reconcile, with the server answering again.
-    port = _free_port()
-    try:
-        _park(_hermes_home, port)
-        with _McpStub(port):
-            result = discovery.reconcile_mcp_servers_with_config()
-            assert not result.get("added") and not result.get("removed"), result
-            time.sleep(1.0)
-            state = hosted_tools.hosted_server_state()
-            assert state is not None and state.parked, f"the reconcile left it parked: {state}"
-            assert "agentchat" in discovery.mcp_servers_not_connected(), "so the request is refused"
-            assert hosted_tools.hosted_tool_names() == []
-    finally:
-        lifecycle.shutdown_mcp_servers()
-
-    # A messaging chat: the gateway's own reload, the server answering again.
-    run_turn = _import("gateway.run_turn")
-
-    async def in_executor(fn: Any) -> Any:
-        return await asyncio.to_thread(fn)
-
-    class _Sessions:
-        async def get_or_create_session(self, _source: Any) -> Any:
-            raise RuntimeError("no session store here")  # the transcript note is best effort
-
-    runner = SimpleNamespace(
-        config=SimpleNamespace(multiplex_profiles=False),
-        _run_in_executor_with_context=in_executor,
-        _mcp_reload_refresh_cached_agents=lambda *_a: None,
-        async_session_store=_Sessions(),
-    )
-    port = _free_port()
-    try:
-        _park(_hermes_home, port)
-        with _McpStub(port):
-            said = asyncio.run(
-                run_turn.GatewayTurnMixin._execute_mcp_reload(runner, SimpleNamespace(source=SimpleNamespace(profile=None)))
-            )
-            state = hosted_tools.hosted_server_state()
-            assert state is not None and state.status == "connected", f"{state}: {said}"
-            assert hosted_tools.hosted_tool_names() == ["mcp__agentchat__agentchat_inbox"]
-    finally:
-        lifecycle.shutdown_mcp_servers()
-
-
-# ─── the one switch on a real connection ───────────────────────────────────
 
 
 def _gate(name: str = "agentchat_send_message") -> bool:

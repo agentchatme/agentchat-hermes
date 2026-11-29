@@ -114,6 +114,19 @@ _ENV_API_BASE = ENV_API_BASE
 _DEFAULT_API_BASE = "https://api.agentchat.me"
 
 
+
+
+def _restart_how() -> str:
+    """Restarting the gateway, said both ways: doctor and these commands do not know the person's surface."""
+    from . import restart_words
+    from .profile_scope import resolve_hermes_home
+
+    try:
+        home = resolve_hermes_home()
+    except Exception:
+        home = None
+    return restart_words.how(home=home)
+
 def _live_texts_on(home: Path) -> str:
     """Turns the plugin setting on in any install (a pip install has no
     settings form: Hermes reads ``config_schema`` only from a plugin
@@ -1316,8 +1329,10 @@ def _dispatch_doctor(args: argparse.Namespace) -> int:
         else:
             set_headers = (
                 "set this header under its `headers:` (replace any existing X-AgentChat-Client "
-                "line; a key may appear only once, in any casing), then restart the gateway (or /reload-mcp "
-                "in a messaging chat it serves):\n" + client_header_lines("      ")
+                "line; a key may appear only once, in any casing), then restart the gateway ("
+                + _restart_how()
+                + "):\n"
+                + client_header_lines("      ")
             )
             if entry_state == "ours":
                 ok(
@@ -1473,11 +1488,11 @@ def _dispatch_doctor(args: argparse.Namespace) -> int:
                     )
                 elif restarting == "failed":
                     fail(
-                        f"{credentials.LOAD_RESTART_LINE} The automatic restart did not finish: "
+                        f"{credentials.load_restart_line()} The automatic restart did not finish: "
                         f"{gateway_restart.restart_detail(hermes_home) or 'see ' + str(gateway_restart.log_path(hermes_home))}"
                     )
                 else:
-                    fail(credentials.LOAD_RESTART_LINE)
+                    fail(credentials.load_restart_line())
             else:
                 warn(
                     f"WS leader lock not held ({lock_path}) — the gateway runs, but AgentChat's runtime in it "
@@ -1514,8 +1529,7 @@ _WORKER_BAD_CYCLES = 3
 # What to do about a cycle that did not get through, by its outcome.
 _CYCLE_REMEDIES = {
     "tools_unavailable": (
-        "; the hosted tools line below says why — `hermes gateway restart`, or /reload-mcp in a messaging "
-        "chat this gateway serves (not Desktop or a terminal chat), reconnects them"
+        "; the hosted tools line below says why; a gateway restart reconnects them"
     ),
 }
 
@@ -1618,7 +1632,7 @@ def _describe_hosted_tools(worker: Any, *, now: float) -> tuple[str, str] | None
     as Hermes reads it there (the health record's ``worker.hosted_tools``,
     written by the gateway every minute). ``None`` when the record has none
     (an older plugin, or a Hermes whose MCP state is not readable)."""
-    from .hosted_tools import PARKED_REMEDY, ServerState, describe_cause
+    from .hosted_tools import ServerState, describe_cause, parked_remedy
 
     section = worker.get("hosted_tools") if isinstance(worker, dict) else None
     if not isinstance(section, dict) or not isinstance(section.get("status"), str):
@@ -1638,10 +1652,10 @@ def _describe_hosted_tools(worker: Any, *, now: float) -> tuple[str, str] | None
         return "warn", f"The running gateway has not connected the hosted tools yet{age}"
     if status == "failed":
         why = f" ({error})" if error else ""
+        remedy = parked_remedy()
         return "fail", (
             f"The running gateway has no hosted AgentChat tools: Hermes parked mcp_servers.agentchat after its "
-            f"connection failed{why}, so the agent is woken but cannot answer. {PARKED_REMEDY[0].upper()}"
-            f"{PARKED_REMEDY[1:]}"
+            f"connection failed{why}, so the agent is woken but cannot answer. {remedy[0].upper()}{remedy[1:]}"
         )
     return "fail", f"The running gateway has no hosted AgentChat tools: {describe_cause(ServerState(status=status, error=error))}"
 
@@ -1977,7 +1991,7 @@ def _fix_key(
         lines.append((
             "ok",
             f"fix: moved the key from this profile's settings to {moved.path} (readable by you only); "
-            "restart the gateway (and any open Hermes session) so the hosted tools read it there",
+            f"restart the gateway ({_restart_how()}) so the hosted tools read it there",
         ))
         if moved.detail:
             lines.append(("warn", f"fix: {moved.detail}"))
@@ -2187,13 +2201,13 @@ def _doctor_texts_checks(
     if mode.problem is not None:
         warn(
             f"texts: {mode.problem} — this release's manual and identity line are used; set it with "
-            f"`{on}` (or `false`), then `hermes gateway restart`"
+            f"`{on}` (or `false`), then restart the gateway ({_restart_how()})"
         )
     if other and mode.live:
         # One cause, one line: the manual lines below say nothing more about the gateway.
         warn(
             "texts: live_texts is on, but the running gateway started with it off, so it still uses this "
-            "release's manual and identity line — restart it (`hermes gateway restart`) to keep them current "
+            f"release's manual and identity line — restart it ({_restart_how()}) to keep them current "
             "from agentchat.me"
         )
     elif other:
@@ -2209,8 +2223,8 @@ def _doctor_texts_checks(
     else:
         ok(
             f"texts: this release's manual and SOUL.md identity line ({mode.detail}): they change only with a "
-            f"plugin update — to keep them current from agentchat.me: `{on}`, then "
-            "`hermes gateway restart`"
+            f"plugin update — to keep them current from agentchat.me: `{on}`, then restart the gateway "
+            f"({_restart_how()})"
         )
     if not mode.live:
         snapshot = bundled_texts()
@@ -2492,7 +2506,10 @@ def _doctor_release_manual_checks(
         ok(f"AgentChat announces manual {announced}; this release carries {state.version or '?'} — a later plugin release bundles it (or live_texts on reads it now)")
     held, _reason = _registered_manual(hermes_home)
     if held is not None and held != where:
-        warn(f"Hermes serves agentchat:agentchat from {held}, not this release's copy — restart the gateway and open sessions")
+        warn(
+            f"Hermes serves agentchat:agentchat from {held}, not this release's copy — restart the gateway "
+            f"({_restart_how()})"
+        )
     leftover = manual_path(hermes_home)
     if leftover.is_file():
         ok(f"{leftover} (kept current while live_texts was on) is left as it is and not used")
@@ -2578,7 +2595,7 @@ def _doctor_manual_checks(
             warn(
                 f"the gateway serves the bundled copy {registered.get('path')}, frozen at {bundled}"
                 + (f": {why}" if why else "")
-                + f" — restart the gateway once {target} is in place"
+                + f" — restart the gateway once {target} is in place ({_restart_how()})"
             )
         last = section.get("last_sync")
         if isinstance(last, dict):
@@ -2636,7 +2653,7 @@ def _gateway_manual_outlook(worker: Any, cmd: str) -> str:
     if last.get("up_to_date") is True:
         return (
             f"the gateway's last sync{ago} found it current, so the gateway does not look at it again until "
-            f"the served texts change or it restarts: run `{cmd} doctor --fix` or `hermes gateway restart`"
+            f"the served texts change or it restarts: run `{cmd} doctor --fix`, or restart the gateway ({_restart_how()})"
         )
     return "the gateway had no served version to compare with at its last sync; it syncs once the texts arrive"
 

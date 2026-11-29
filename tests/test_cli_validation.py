@@ -600,7 +600,8 @@ class TestDoctorTwoPlugins:
             "[warn] this copy follows the main branch: changes merged between AgentChat's releases, before they "
             "are released. To follow the releases (the stable branch): `hermes plugins install "
             "https://github.com/agentchatme/agentchat-hermes.git --force --yes-deps`, then restart the gateway "
-            "(`hermes gateway restart`); the key, the settings and the Allow stay"
+            '(choose "Restart gateway" in Hermes Desktop (Cmd+K; Ctrl+K on Windows and Linux), or run '
+            "`hermes gateway restart` in a terminal); the key, the settings and the Allow stay"
         ) in out
 
     def test_a_pinned_git_install_gets_the_command_that_moves_its_pin(
@@ -868,7 +869,7 @@ class TestDoctorToolsSwitch:
         switch = allow.Switch("allowed", _allowance("ours", "full", "trust"), {"how": "asked", "trust": "untrusted"})
         [(level, line)] = self._lines(monkeypatch, switch)
         assert level == "warn" and "trust changed by hand" in line and "hermes gateway restart" in line
-        assert "/reload-mcp in a messaging chat it serves" in line and "not Desktop or a terminal chat" in line
+        assert "Restart gateway" in line and "`hermes gateway restart`" in line and "/reload-mcp" not in line
 
     def test_disabled_is_said_once_above(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from agentchatme_hermes import allow

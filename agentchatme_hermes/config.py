@@ -326,6 +326,12 @@ def cli_prefix(home: Path) -> str:
     return "hermes agentchat" if label == "default" else f"hermes -p {label} agentchat"
 
 
+def _restart_how() -> str:
+    from . import restart_words
+
+    return restart_words.how()
+
+
 def _denied_refusal(store: key_store.StoreRead, cmd: str) -> str:
     """Windows refused this account its own key file: the folder was made by an
     elevated ("Run as administrator") run, which Windows then keeps from the
@@ -337,7 +343,8 @@ def _denied_refusal(store: key_store.StoreRead, cmd: str) -> str:
     line = (
         f"{store.detail}. Windows refuses this account its own key folder: it was made by an elevated "
         f"(Run as administrator) run. Run `{cmd} doctor --fix` from an elevated (Run as administrator) "
-        "prompt of this account: it gives the folder back to you and keeps the key; then restart the gateway."
+        "prompt of this account: it gives the folder back to you and keeps the key; then restart the gateway "
+        f"({_restart_how()})."
     )
     if not win32.split_admin_token():
         try:

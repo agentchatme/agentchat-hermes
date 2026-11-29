@@ -740,7 +740,7 @@ def _allow_tools_flow(handle: str, *, print_info: Any, print_warning: Any) -> No
     if step.outcome == "applying":
         _step(f"The running gateway applies it: {allow.APPLY_WORDS}")
     elif step.outcome == "allowed":
-        _step("An open Hermes session uses it after /reload-mcp")
+        _step("An open Hermes session uses it from its next chat")
     elif step.outcome == "added" and tools.decision == "yes":
         _step("A running gateway connects them within about a minute")
 

@@ -30,13 +30,12 @@ minutes on v0.23.2; ``tools/mcp_tool.py`` ``_PARKED_RETRY_INTERVAL`` /
 ``_PARKED_PROBE_BACKOFF_MAX``).
 Hermes has no public way for a plugin to ask for a reconnect, so this plugin
 does not: while the server is parked every wake ends ``tools_unavailable``,
-and the log line and ``doctor`` name the cause and the remedy — ``hermes
-gateway restart``, or ``/reload-mcp`` in a messaging chat this gateway serves
-(Telegram, Discord, Slack, …: Hermes tears the profile's servers down and
-connects them again). Not ``/reload-mcp`` in Desktop or a terminal chat on the
-gateway: there it is a config reconcile, which leaves a parked server parked
-and is refused (``mcp_servers_unavailable``; lab R3, contract-tested on
-v0.23.2 to ``main``). Once Hermes
+and the log line and ``doctor`` name the cause and the remedy: Hermes' own
+probe, or now a gateway restart, said both ways (Desktop's "Restart gateway",
+``hermes gateway restart``: :mod:`.restart_words`; neither surface's person
+is told the other's). No ``/reload-mcp``: in Desktop or a terminal chat it is
+a config reconcile that leaves a parked server parked (lab R3), and Hermes
+``main`` (2026-11-29) has no such command any more. Once Hermes
 connects it again, the gateway's minute check
 (:meth:`.agent_invoker.AgentInvoker.check_tools`) wakes the receive loop for
 the cards that waited.
@@ -71,14 +70,15 @@ HOSTED_TOOLS_POLL_S = 0.5
 Probe = Callable[[], Optional[list[str]]]
 
 # What a parked server waits for on its own (Hermes' self-probe), and what
-# brings it back now: said in the log line and by ``doctor``. /reload-mcp only
-# where Hermes' reload reconnects a parked server: a messaging chat.
-PARKED_REMEDY = (
-    "Hermes probes it again on its own after 5 minutes, then at longer intervals up to an "
-    "hour (every 5 minutes on Hermes v0.23.2); to reconnect it now, run `hermes gateway restart`, "
-    "or send /reload-mcp in a messaging chat this gateway serves (Telegram, Discord, Slack, …) — "
-    "not in Desktop or a terminal chat, where Hermes' /reload-mcp leaves a parked server parked"
-)
+# brings it back now (a gateway restart): said in the log line and by ``doctor``.
+def parked_remedy() -> str:
+    """What a parked server waits for, and how the person reconnects it now."""
+    from . import restart_words
+
+    return (
+        "Hermes probes it again on its own after 5 minutes, then at longer intervals up to an hour (every 5 "
+        "minutes on Hermes v0.23.2); to reconnect it now, restart the gateway: " + restart_words.how()
+    )
 
 
 @dataclass(frozen=True)
@@ -94,6 +94,8 @@ class ServerState:
     error: str | None = None
     tools: int = 0
     needs_auth: bool = False
+    # Hermes' class of the failure where a status row carries it (``missing_credentials``…).
+    failure_class: str | None = None
 
     @property
     def parked(self) -> bool:
@@ -128,6 +130,7 @@ def hosted_server_state(entry: Mapping[str, Any] | None = None) -> ServerState |
                 error=str(error) if isinstance(error, str) and error else None,
                 tools=tools if isinstance(tools, int) else 0,
                 needs_auth=bool(row.get("needs_auth")),
+                failure_class=row.get("failure_class") if isinstance(row.get("failure_class"), str) else None,
             )
     return ServerState(status="missing")
 
@@ -163,6 +166,12 @@ def _cmd() -> str:
         return "hermes agentchat"
 
 
+def _restart_how() -> str:
+    from . import restart_words
+
+    return "restart the gateway: " + restart_words.how()
+
+
 def describe_cause(state: ServerState | None) -> str:
     """Why the hosted tools are not registered, in words, with what to do."""
     cmd = _cmd()
@@ -173,11 +182,11 @@ def describe_cause(state: ServerState | None) -> str:
         )
     if state.parked:
         why = f" ({state.error})" if state.error else ""
-        return f"Hermes parked mcp_servers.agentchat after its connection failed{why}: {PARKED_REMEDY}"
+        return f"Hermes parked mcp_servers.agentchat after its connection failed{why}: {parked_remedy()}"
     if state.status == "connecting":
         return "Hermes is still connecting mcp_servers.agentchat"
     if state.status == "disabled":
-        return "mcp_servers.agentchat is disabled in this profile's config.yaml — enable it, then `hermes gateway restart`"
+        return f"mcp_servers.agentchat is disabled in this profile's config.yaml — enable it, then {_restart_how()}"
     if state.status == "missing":
         return (
             "mcp_servers.agentchat is not in this profile's config.yaml: AgentChat tools are not allowed yet "
@@ -186,7 +195,7 @@ def describe_cause(state: ServerState | None) -> str:
     if state.status == "connected":
         return (
             "Hermes reports mcp_servers.agentchat connected but no mcp__agentchat__ tool is registered for "
-            "this profile — run `hermes gateway restart`"
+            f"this profile — {_restart_how()}"
         )
     return (
         f"Hermes has not connected mcp_servers.agentchat in this process (status {state.status}); check "
@@ -250,11 +259,15 @@ def heal_missing_key(state: ServerState | None) -> None:
     sources again (:func:`.key_refresh.self_heal`, rate-limited), so its own
     next try connects. Runs in the caller's profile scope; never raises."""
     try:
-        from .key_refresh import is_missing_key_cause, self_heal
+        from .key_refresh import is_missing_key_cause, say_unmatched, self_heal
         from .profile_scope import resolve_hermes_home
 
-        if state is not None and state.parked and is_missing_key_cause(state.error):
+        if state is None or not state.parked:
+            return
+        if is_missing_key_cause(state.error, state.failure_class):
             self_heal(resolve_hermes_home())
+        else:
+            say_unmatched(state.error)
     except Exception:
         logger.debug("hosted_tools: reading the key again raised", exc_info=True)
 
@@ -277,7 +290,7 @@ def wait_for_hosted_tools(
     was set meanwhile (the invoker is stopping — its leader lease is gone,
     nothing may start). Logs once when it starts waiting and once when the
     wait ends, so a slow start is visible; the closing line names the cause
-    Hermes gives (a parked server: :data:`PARKED_REMEDY`). The probes and
+    Hermes gives (a parked server: :func:`parked_remedy`). The probes and
     the clock are resolved at call time (tests swap them); with ``stopped``
     the poll waits on the event, so a stop ends the hold at once.
     """

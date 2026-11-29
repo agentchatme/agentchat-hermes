@@ -577,7 +577,7 @@ class TestToolsSwitch:
         monkeypatch.setattr(allow, "start_completion", lambda scope, *, api_base: started.append(scope.home))
         held = self._held(monkeypatch)
         answer = inv.readiness()
-        assert answer.ready is False and allow.RESTART_TO_APPLY in (answer.reason or "")
+        assert answer.ready is False and allow.restart_to_apply() in (answer.reason or "")
         assert held == [] and started == [], "nothing pending to complete: only that gateway's restart applies it"
         monkeypatch.setattr(allow, "gateway_seen", lambda home: "unknown")  # cannot be told: still paused
         assert inv.readiness().ready is False

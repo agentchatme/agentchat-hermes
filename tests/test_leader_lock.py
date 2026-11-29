@@ -69,20 +69,24 @@ class TestIsHermesGatewayProcess:
         monkeypatch.setattr(sys, "argv", ["hermes"])
         assert is_hermes_gateway_process() is False
 
-    def test_argv_gateway_run_returns_true_even_without_env(
-        self, monkeypatch: pytest.MonkeyPatch
+    def test_argv_gateway_run_alone_is_not_enough(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """Critical regression guard.
+        """argv decides nothing (Nov 29 2026: a `gateway restart` became the
+        gateway and its plugin stayed a CLI follower). Hermes' gateway record
+        decides; at ``register()`` it is not written yet even for `gateway run`,
+        and the role check promotes the process once it is (0.2.1's
+        never-opens-a-WS bug cannot come back: the check runs for the process's
+        life, tests/test_gateway_promotion.py)."""
+        import json
+        import os
 
-        Hermes' ``hermes_cli/main.py`` runs ``discover_plugins()``
-        BEFORE ``gateway/run.py`` gets a chance to set the env var,
-        so at ``register()`` time the env is unset even in the real
-        gateway process. The argv fallback handles this case — 0.2.1
-        without argv shipped a gateway-that-never-opens-a-WS bug.
-        """
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
         monkeypatch.delenv(GATEWAY_ENV_MARKER, raising=False)
-        monkeypatch.setattr(
-            sys, "argv", ["hermes", "gateway", "run", "--replace"]
+        monkeypatch.setattr(sys, "argv", ["hermes", "gateway", "run", "--replace"])
+        assert is_hermes_gateway_process() is False
+        (tmp_path / "gateway.pid").write_text(
+            json.dumps({"pid": os.getpid(), "kind": "hermes-gateway", "start_time": None}), encoding="utf-8"
         )
         assert is_hermes_gateway_process() is True
 

@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import sys
 import threading
 from typing import TYPE_CHECKING, Any, Callable, Literal
 
@@ -75,6 +76,7 @@ from .profile_scope import (
     profile_label,
     resolve_hermes_home,
 )
+from .restart_words import how as restart_how
 from .texts import mode_for, read_mode, record_mode
 
 if TYPE_CHECKING:
@@ -90,6 +92,11 @@ logger = logging.getLogger(__name__)
 # ACTIVATION_RETRY_MAX_S so a flapping network does not spam the log.
 ACTIVATION_RETRY_S = 30.0
 ACTIVATION_RETRY_MAX_S = 300.0
+# How often a process checks whether it is the gateway (Hermes' gateway record
+# names it): from 1 s, doubling, then every ROLE_CHECK_S for the process's life.
+# Hermes writes the record seconds after plugin discovery, so a new gateway is a
+# candidate within seconds; one that took over later within ROLE_CHECK_S.
+ROLE_CHECK_S = 30.0
 
 # Why the runtime last failed to start, per profile home (:func:`.runtime.start_failure`):
 # ``register()`` says the matching remedy, never login for a network outage.
@@ -213,9 +220,9 @@ def register(ctx: Any) -> None:
         if gateway_mode:
             logger.error(
                 "agentchat plugin: not receiving — %s — a gateway that was already running when the plugin "
-                "was installed loads its dependency only after a restart: `hermes gateway restart` (or "
-                "/restart in a messaging chat)",
+                "was installed loads its dependency only after a restart: %s",
                 problem,
+                restart_how(),
             )
         else:
             logger.error("agentchat plugin: not receiving — %s", problem)
@@ -246,6 +253,10 @@ def register(ctx: Any) -> None:
         scope=scope,
     )
     _close_on_unload(ctx, watcher)
+    # Whether this process is the gateway is Hermes' gateway record, checked for
+    # the process's life: Hermes names a new gateway only after plugin discovery,
+    # and a gateway another one replaced stops being named.
+    watch_role(watcher)
     outcome = watcher.attempt()
 
     if outcome == "active":
@@ -367,10 +378,25 @@ class ActivationWatcher:
         # The last refusal logged, so a watcher re-checking every 30 s says it once.
         self._refusal: str | None = None
         self._scope_problem: str | None = None
+        # Set once register() returned: a start from here on came after Hermes
+        # read the profile's secret sources (at plugin discovery).
+        self._late = False
 
     @property
     def runtime(self) -> Runtime | None:
         return self._runtime
+
+    @property
+    def scope(self) -> ProfileScope:
+        return self._scope
+
+    @property
+    def stop_event(self) -> threading.Event:
+        return self._stop
+
+    @property
+    def gateway_mode(self) -> bool:
+        return self._gateway_mode
 
     def attempt(self) -> str:
         """One attempt, in the profile's scope: :meth:`try_activate`, or
@@ -466,6 +492,10 @@ class ActivationWatcher:
             return "closed"
 
         self._failures = 0
+        if self._gateway_mode and self._late:
+            # Before the placements: the tools' entry written next is connected
+            # with the key Hermes reads now, not after its connect cooldown.
+            self._key_arrived_late()
 
         # Placement reconciliation. Wizard users (`hermes agentchat
         # register/login`) already got everything placed at that step; this
@@ -538,6 +568,70 @@ class ActivationWatcher:
     def stop(self) -> None:
         self._stop.set()
 
+    def promote_to_gateway(self) -> bool:
+        """This process turned out to be the gateway after ``register()``
+        (Hermes' gateway record names it: :func:`.leader_lock.is_hermes_gateway_process`).
+        Its CLI follower runtime, if any, is stopped, and AgentChat starts here as
+        in any gateway: a leader candidate, the socket once it holds the lock, the
+        watcher retrying until then. ``False`` when already a gateway, or unloaded."""
+        with self._state_lock:
+            if self._closed or self._gateway_mode:
+                return False
+            self._gateway_mode = True
+            runtime, self._runtime = self._runtime, None
+        if runtime is not None:
+            from .runtime import forget_runtime
+
+            try:
+                runtime.stop()
+            except Exception:
+                logger.exception("agentchat plugin: stopping the CLI follower runtime raised")
+            finally:
+                forget_runtime(runtime)
+        logger.info(
+            "agentchat plugin: this process is the Hermes gateway (Hermes' gateway record names it, argv %r) — "
+            "starting AgentChat here for profile=%s",
+            sys.argv[1:4],
+            self._profile,
+        )
+        try:
+            from .placement import clear_gateway_cannot_load
+
+            self._scope.run(clear_gateway_cannot_load, self._hermes_home)
+        except Exception:
+            logger.debug("agentchat plugin: the gateway's plugin load was not recorded", exc_info=True)
+        self._failures = 0
+        self._late = True
+        if self.attempt() not in ("active", "closed"):
+            self.start()
+        return True
+
+    def demote_to_follower(self) -> bool:
+        """Hermes' gateway record names another process now (this gateway was
+        replaced): stop this process's gateway runtime so its socket and leader
+        lock go to the gateway Hermes names. ``False`` when not a gateway here."""
+        with self._state_lock:
+            if self._closed or not self._gateway_mode:
+                return False
+            self._gateway_mode = False
+            runtime, self._runtime = self._runtime, None
+        if runtime is not None:
+            from .runtime import forget_runtime
+
+            try:
+                runtime.stop()
+            except Exception:
+                logger.exception("agentchat plugin: stopping the replaced gateway's runtime raised")
+            finally:
+                forget_runtime(runtime)
+        logger.info(
+            "agentchat plugin: Hermes' gateway record names another process now — this one (argv %r) released "
+            "AgentChat for profile=%s",
+            sys.argv[1:4],
+            self._profile,
+        )
+        return True
+
     def _adopt(self, runtime: Runtime) -> bool:
         """Keep ``runtime`` unless the plugin was unloaded meanwhile."""
         with self._state_lock:
@@ -568,12 +662,10 @@ class ActivationWatcher:
         # A late activation builds the runtime from this thread, each attempt
         # in the profile's scope as register() did (freshly bound secrets on a
         # multiplexed gateway: the launch profile's are not this profile's).
+        self._late = True
         while not self._stop.wait(self.next_delay()):
             try:
-                outcome = self.attempt()
-                if outcome == "active":
-                    self._key_arrived_late()
-                if outcome in ("active", "closed"):
+                if self.attempt() in ("active", "closed"):
                     return
             except Exception:
                 # The watcher must outlive any surprise; log and keep going.
@@ -589,9 +681,44 @@ class ActivationWatcher:
         try:
             from .key_refresh import refresh_key_for_hosted_tools
 
-            self._scope.run(refresh_key_for_hosted_tools, self._hermes_home, why="the key was saved after the gateway started")
+            refresh_key_for_hosted_tools(self._hermes_home, why="the key was saved after the gateway started")
         except Exception:
             logger.debug("agentchat plugin: reading the key again after a late start raised", exc_info=True)
+
+
+def watch_role(watcher: ActivationWatcher) -> threading.Thread:
+    """Check, for the process's life, whether Hermes' gateway record names
+    this process (:func:`.leader_lock.gateway_record_role`, in the profile's
+    scope): named and not yet the gateway, the watcher is promoted; the record
+    naming another gateway while this one runs as the gateway, it is demoted
+    (its socket is released). No readable record changes nothing. Every 1 s,
+    doubling to :data:`ROLE_CHECK_S`. A daemon thread: a short-lived CLI
+    process exits under it, and a child of the gateway is never named."""
+
+    def run() -> None:
+        delay = 1.0
+        while not watcher.closed:
+            if watcher.stop_event.wait(delay):
+                return
+            delay = min(delay * 2.0, ROLE_CHECK_S)
+            try:
+                role = watcher.scope.run(_gateway_record_role)
+                if role == "me" and not watcher.gateway_mode:
+                    watcher.promote_to_gateway()
+                elif role == "other" and watcher.gateway_mode:
+                    watcher.demote_to_follower()
+            except Exception:
+                logger.debug("agentchat plugin: the gateway role check raised", exc_info=True)
+
+    thread = watcher.scope.thread(run, name="agentchat-gateway-role")
+    thread.start()
+    return thread
+
+
+def _gateway_record_role() -> str:
+    from .leader_lock import gateway_record_role
+
+    return gateway_record_role()
 
 
 def _close_on_unload(ctx: Any, watcher: ActivationWatcher) -> None:
@@ -1036,10 +1163,11 @@ def _adopt_legacy_key(config: Any) -> Literal["go", "copy", "retry"]:
     if outcome.status == "adopted":
         logger.info(
             "agentchat plugin: %s was the only key name set — the key is now also in %s, which the "
-            "hosted tools read (restart the gateway if they still report an unset variable); "
+            "hosted tools read (if they still report an unset variable, restart the gateway: %s); "
             "`%s doctor --fix` removes the old line from the profile .env",
             ENV_API_KEY_LEGACY,
             outcome.path,
+            restart_how(),
             cmd,
         )
     elif outcome.status == "unsupported":

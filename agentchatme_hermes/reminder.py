@@ -25,8 +25,6 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
-from .credentials import RESTART_HOW_FOR_AGENT
-
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -58,9 +56,8 @@ REMIND_ALLOW = (
 REMIND_RESTART = (
     "AgentChat note for this turn (from the AgentChat plugin, at most once a day): before anything else, "
     "tell your person in one short line that you are {who} on AgentChat but it cannot run until Hermes' "
-    "gateway restarts once (it started before the plugin was installed): ask them to "
-    + RESTART_HOW_FOR_AGENT
-    + ". Never restart it yourself. Then go on with their message as usual."
+    "gateway restarts once (it started before the plugin was installed): ask them to {how}. "
+    "Never restart it yourself. Then go on with their message as usual."
 )
 
 
@@ -85,7 +82,9 @@ def reminder_text(home: Path, *, api_base: str) -> str | None:
             return None  # /agentchat allow cannot ask here: the operator writes the entry
         return REMIND_ALLOW.format(who=who)
     if switch.by_tier and gateway_cannot_load(home) and gateway_restart.restart_state(home) != "under_way":
-        return REMIND_RESTART.format(who=who)
+        from . import restart_words
+
+        return REMIND_RESTART.format(who=who, how=restart_words.how())
     return None
 
 
@@ -100,7 +99,11 @@ def register_reminder(ctx: Any, scope: ProfileScope) -> bool:
         try:
             if str(kwargs.get("platform") or "") not in PERSON_PLATFORMS or kwargs.get("parent_session_id"):
                 return None
-            return scope.run(_due, scope.home)
+            from .restart_words import in_surface
+
+            # The restart words are this chat's surface's (restart_words): the hook is given its platform.
+            due: str | None = scope.run(in_surface, str(kwargs.get("platform") or ""), _due, scope.home)
+            return due
         except Exception:
             logger.debug("agentchat plugin: the reminder was not prepared", exc_info=True)
             return None
