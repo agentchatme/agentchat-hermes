@@ -335,9 +335,11 @@ def _wizard_without_a_person() -> int:
     _printline(NO_WIZARD_HERE)
     _printline(f"  1. {signup_steps.start_line('register', cmd)}  (sends a code to that email)")
     _printline(f"  2. {cmd} register --code <code>")
+    _printline(signup_steps.HANDLE_ADVICE)
     _printline(
-        f"Then the person allows the AgentChat tools once by sending /agentchat allow in a chat with "
-        f"the agent: ask them, then end your turn (their message reaches you only after it ends). "
+        "Then run the command the sign-up prints last, if any; the person allows the AgentChat tools once by "
+        "sending /agentchat allow in a chat with the agent: ask them, then end your turn (their message reaches "
+        "you only after it ends). "
         f"Already have an account: {cmd} login --api-key-file <file with the key>, without "
         "opening the file; lost its key: "
         f"{signup_steps.start_line('recover', cmd)}, then {cmd} recover --code <code>."
@@ -418,7 +420,6 @@ def _dispatch_login(args: argparse.Namespace) -> int:
     steps = _install_placement(checked.handle, api_base=api_base, api_key=api_key, tools_decision=tools.decision)
     _printline(f"Saved AgentChat key for @{checked.handle}.")
     _print_tools_line(tools, steps)
-    _restart_for_yes(tools, steps)
     _printline(credentials.key_in_use_line(before, api_key, serving=serving, runs=runs))
     return _EXIT_OK
 
@@ -577,21 +578,8 @@ def _save_and_place(*, api_key: str, handle: str, api_base: str, on_saved: Calla
         return _EXIT_API_ERR
     steps = _install_placement(handle, api_base=api_base, api_key=api_key, tools_decision=tools.decision)
     _print_tools_line(tools, steps)
-    _restart_for_yes(tools, steps)
     on_saved(handle=handle, api_key=api_key, before=before, serving=serving, runs=runs)
     return _EXIT_OK
-
-
-def _restart_for_yes(tools: allow.SetupDecision, steps: list[PlacementStep]) -> None:
-    """A person's yes at their own terminal (only a person is asked: never in an agent's
-    terminal) starts the restart a first install needs (:func:`.allow.restart_after_yes`); the
-    key-in-use line that follows says it is under way."""
-    if tools.decision != "yes":
-        return
-    from .profile_scope import resolve_hermes_home
-
-    outcome = next((step.outcome for step in steps if step.name == "mcp"), None)
-    allow.restart_after_yes(resolve_hermes_home(), outcome=outcome)
 
 
 # ─── sign-up one step per command (an agent's terminal; no terminal) ──────
@@ -610,8 +598,9 @@ def _start_register_step(given: dict[str, Any]) -> int:
         return _exit_with(f"{held} Nothing was sent.")
     missing = [f"--{name}" for name in ("email", "handle") if not given.get(name)]
     if missing:
+        advice = f" {signup_steps.HANDLE_ADVICE}" if "--handle" in missing else ""
         return _exit_usage(
-            f"Missing {' and '.join(missing)}. Sign-up here runs one step per command: "
+            f"Missing {' and '.join(missing)}.{advice} Sign-up here runs one step per command: "
             f"{signup_steps.start_line('register', cmd)} sends the code, then "
             f"{cmd} register --code <code> finishes. Already have an account? Don't sign up again: "
             f"{cmd} login --api-key-file <file with the key>, without opening the file."
@@ -1476,23 +1465,10 @@ def _dispatch_doctor(args: argparse.Namespace) -> int:
             # The gateway runs; AgentChat's runtime in it does not hold this
             # account's socket (it retries while AgentChat cannot be reached,
             # or its start failed: the gateway log says which).
-            from . import gateway_restart
             from .placement import gateway_cannot_load
 
             if gateway_cannot_load(hermes_home):
-                restarting = gateway_restart.restart_state(hermes_home)
-                if restarting == "under_way":
-                    warn(
-                        "the gateway is restarting to load the plugin (the person's Allow started it; it waits "
-                        f"until no work is in flight): {gateway_restart.log_path(hermes_home)} says each step"
-                    )
-                elif restarting == "failed":
-                    fail(
-                        f"{credentials.load_restart_line()} The automatic restart did not finish: "
-                        f"{gateway_restart.restart_detail(hermes_home) or 'see ' + str(gateway_restart.log_path(hermes_home))}"
-                    )
-                else:
-                    fail(credentials.load_restart_line())
+                fail(credentials.load_restart_line())
             else:
                 warn(
                     f"WS leader lock not held ({lock_path}) — the gateway runs, but AgentChat's runtime in it "
@@ -1898,9 +1874,10 @@ def _doctor_secrets_checks(
         conflict = credentials.tools_key_conflict(resolution.store.path.parent.parent, resolution.api_key)
         if conflict is not None:
             fail(conflict)
-    stripped = _hermes_strips_key_from_commands()
+    stripped = _hermes_strips_key_from_commands(state == "ours")
     if stripped is True:
-        ok("Hermes strips AGENTCHAT_API_KEY from the commands the agent runs (checked)")
+        ok("Hermes keeps AGENTCHAT_API_KEY out of the commands the agent runs (configured: Hermes v0.23.2 or "
+           "later and secrets.agentchat names it as a credential)")
     elif stripped is False:
         warn(
             "this Hermes does not strip AGENTCHAT_API_KEY from the commands the agent runs: the key "
@@ -1909,23 +1886,41 @@ def _doctor_secrets_checks(
         )
 
 
-def _hermes_strips_key_from_commands() -> bool | None:
-    """Would Hermes drop ``AGENTCHAT_API_KEY`` from a command the agent runs, for this profile?
+def hermes_release() -> tuple[int, int, int] | None:
+    """Hermes' release from its public user-agent helper
+    (``hermes_cli.version_info.hermes_user_agent``: ``<product>/<base version>``); ``None``
+    when not readable."""
+    import re
 
-    Asks Hermes' own child-environment policy (``tools.environments.
-    local_env_policy._is_provider_env_blocklisted``: what its terminal,
-    background-process and snapshot paths consult). ``None`` when this Hermes
-    has no such policy to ask.
+    try:
+        from hermes_cli.version_info import hermes_user_agent
+    except Exception:
+        return None
+    try:
+        agent = str(hermes_user_agent())
+    except Exception:
+        return None
+    found = re.search(r"/v?(\d+)\.(\d+)\.(\d+)", agent)
+    if found is None:
+        return None
+    major, minor, patch = (int(part) for part in found.groups())
+    return major, minor, patch
+
+
+def _hermes_strips_key_from_commands(block_is_ours: bool) -> bool | None:
+    """Does Hermes keep ``AGENTCHAT_API_KEY`` out of a command the agent runs, for this profile?
+
+    From public facts only: Hermes v0.23.2 and later read any ``*_key_env`` field of a profile's
+    ``config.yaml`` as naming a credential and strip that variable from every child they spawn
+    (``tools/environments/local_env_policy.py``), and our ``secrets.agentchat`` block carries
+    ``api_key_env: AGENTCHAT_API_KEY``. ``True``: both hold (configured, not probed); ``False``:
+    this Hermes is older; ``None``: its release cannot be read, or the block is not ours (the
+    lines above say so).
     """
-    try:
-        from tools.environments.local_env_policy import _is_provider_env_blocklisted
-    except Exception:
+    release = hermes_release()
+    if release is None or not block_is_ours:
         return None
-    try:
-        return bool(_is_provider_env_blocklisted(_ENV_API_KEY))
-    except Exception:
-        logger.debug("doctor: Hermes' env policy raised", exc_info=True)
-        return None
+    return release >= (0, 23, 2)
 
 
 def _fix_key_file_access(

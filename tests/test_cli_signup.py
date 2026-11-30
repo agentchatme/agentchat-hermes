@@ -653,7 +653,8 @@ class TestToolsQuestion:
 class TestKeyInUse:
     """Whether a restart is needed is decided by whether a running gateway
     holds an AgentChat connection for this profile (it keeps the key it
-    started with): a first key in a profile no gateway serves needs none; a
+    started with): a first key in a profile no gateway serves needs none, only
+    Hermes' own reload of the plugin so that it reads the key (no restart); a
     different key while one serves does — also after a logout, which leaves
     that gateway serving — and in an agent's own terminal the restart is the
     person's, never the agent's."""
@@ -676,11 +677,14 @@ class TestKeyInUse:
 
         monkeypatch.setattr(placement, "gateway_serves_profile", lambda home, *, api_base: serving)
 
-    def test_a_first_key_needs_no_restart(self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_a_first_key_says_hermes_reload_not_a_restart(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         monkeypatch.delenv("HERMES_SESSION_ID", raising=False)
         self._register(monkeypatch)
         out = capsys.readouterr().out
-        assert credentials.NO_RESTART_LINE in out and "hermes gateway restart" not in out
+        assert "`hermes plugins disable agentchat && hermes plugins enable agentchat`" in out
+        assert "hermes gateway restart" not in out
 
     def test_in_an_agents_terminal_a_first_key_names_no_restart_at_all(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -688,7 +692,8 @@ class TestKeyInUse:
         monkeypatch.setenv("HERMES_SESSION_ID", "20261127_002100_r3c")
         self._register(monkeypatch)
         out = capsys.readouterr().out
-        assert credentials.NO_RESTART_LINE in out and "restart" not in out.replace("no restart", "")
+        assert "plugins disable agentchat && hermes plugins enable agentchat" in out
+        assert "restart" not in out.replace("no restart", "")
 
     def test_another_key_while_a_gateway_serves_needs_the_restart(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -710,14 +715,15 @@ class TestKeyInUse:
         assert "AgentChat reaches this agent once one runs (`hermes gateway run`" in out
         assert credentials.NO_RESTART_LINE not in out
 
-    def test_another_key_with_no_gateway_serving_needs_none(
+    def test_another_key_with_no_gateway_serving_needs_only_the_reload(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         monkeypatch.delenv("HERMES_SESSION_ID", raising=False)
         save_key(api_key("earlier_00000000000000"))
         self._serving(monkeypatch, False)
         self._register(monkeypatch)
-        assert credentials.NO_RESTART_LINE in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "plugins enable agentchat` now" in out and "hermes gateway restart" not in out
 
     def test_in_an_agents_terminal_the_restart_is_the_persons(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -793,9 +799,9 @@ class TestKeyInUseLine:
     @pytest.mark.parametrize(
         ("before", "serving", "terminal", "line"),
         [
-            (None, False, False, "NO_RESTART_LINE"),
-            (None, False, True, "NO_RESTART_LINE"),
-            ("other", False, False, "NO_RESTART_LINE"),  # no gateway holds anything
+            (None, False, False, "RELOAD_LINE"),
+            (None, False, True, "RELOAD_LINE"),
+            ("other", False, False, "RELOAD_LINE"),  # no gateway holds anything
             ("k", True, False, "NO_RESTART_LINE"),  # the same key again
             ("other", True, False, "RESTART_HINT"),
             ("other", True, True, "RESTART_HINT_AGENT"),
@@ -810,7 +816,14 @@ class TestKeyInUseLine:
             monkeypatch.setenv("HERMES_SESSION_ID", "s")
         else:
             monkeypatch.delenv("HERMES_SESSION_ID", raising=False)
-        assert credentials.key_in_use_line(before, "k", serving=serving) == (lambda v: v() if callable(v) else v)(getattr(credentials, line.lower() if line != "NO_RESTART_LINE" else line))
+        from agentchatme_hermes.profile_scope import resolve_hermes_home
+
+        expected = getattr(credentials, line.lower() if line != "NO_RESTART_LINE" else line)
+        if line == "RELOAD_LINE":
+            expected = expected(resolve_hermes_home())
+        elif callable(expected):
+            expected = expected()
+        assert credentials.key_in_use_line(before, "k", serving=serving) == expected
 
     @pytest.mark.parametrize(("runs", "start"), [(False, True), (None, False), (True, False)])
     def test_with_no_gateway_running_it_says_the_agent_is_reached_once_one_runs(
@@ -823,7 +836,7 @@ class TestKeyInUseLine:
             assert line.startswith("No gateway runs for this profile now: AgentChat reaches this agent once one runs")
             assert "`hermes gateway run`" in line and "restart" not in line
         else:
-            assert line == credentials.NO_RESTART_LINE
+            assert line == credentials.reload_line(tmp_path / ".hermes")
 
     def test_a_named_profile_names_its_own_gateway(self, tmp_path: Path) -> None:
         line = credentials.start_gateway_line(tmp_path / ".hermes" / "profiles" / "r3x")

@@ -280,18 +280,14 @@ def test_the_reminder_hook_is_one_hermes_runs_before_each_turn() -> None:
     assert '"pre_llm_call"' in source and "parent_session_id=" in source and "platform=" in source
 
 
-def test_the_graceful_restart_is_sigusr1_and_ensure_exists() -> None:
-    """The restart the person's Allow starts (gateway_restart): Hermes' gateway handles SIGUSR1 as
-    its drain-first restart, and ``hermes gateway ensure`` is a command (what the helper runs when no
-    supervisor relaunches)."""
-    import signal
-
-    if not hasattr(signal, "SIGUSR1"):
-        pytest.skip("no SIGUSR1 here (Windows): the person restarts")
-    handler = inspect.getsource(_import("gateway.run")._start_gateway_make_restart_signal_handler)
-    assert "request_restart(" in handler, "SIGUSR1 is the drain-first restart"
+def test_the_restart_words_name_commands_this_hermes_has() -> None:
+    """The plugin never restarts the gateway (Nous review, 0.9.4); it tells the person how. The
+    ways it names exist here: `hermes gateway restart` and the `/restart` gateway command."""
+    commands = _import("hermes_cli.commands")
+    command = commands.resolve_command("restart")
+    assert command is not None and not getattr(command, "cli_only", False)
     gateway_cli = inspect.getsource(_import("hermes_cli.subcommands.gateway"))
-    assert "Pending startup is not readiness" in gateway_cli, "`hermes gateway ensure` and its exit codes"
+    assert '"restart"' in gateway_cli
 
 
 # ─── the manual: a plugin skill whose file the plugin keeps current ────────
@@ -1216,7 +1212,7 @@ def _late_key(home: Path, registry: Any, key: str) -> None:
 _ENTRY = {"url": "https://example.invalid/mcp", "headers": {"Authorization": "Bearer ${AGENTCHAT_API_KEY}"}}
 
 
-def test_a_key_saved_after_hermes_read_the_sources_reaches_the_tools_header(
+def test_a_key_saved_after_hermes_read_the_sources_reaches_the_tools_header_after_hermes_reloads_the_plugin(
     _hermes_home: Path, _source_registry: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Hermes Desktop, Nov 29: the plugin loaded before the agent signed up.
@@ -1224,11 +1220,14 @@ def test_a_key_saved_after_hermes_read_the_sources_reaches_the_tools_header(
     (a per-profile copy, the home marked read, the environment untouched), so
     the process load the gateway's MCP reconcile runs read nothing again and
     the connect failed on the unset variable — through Hermes' own MCP config
-    path, with its own error class. The plugin's re-read (Hermes' own
-    post-discovery sequence) fixes it."""
+    path, with its own error class. The plugin never re-reads Hermes' sources
+    (Nous review of 0.9.3); what brings the key in is Hermes' own re-read after
+    plugin discovery, which a running gateway runs when ``hermes plugins
+    enable`` makes it discover the plugin again (``reload-plugins`` →
+    ``discover_plugins(force=True)``): the step the key-in-use line names."""
     from fake_keys import api_key
 
-    from agentchatme_hermes import key_refresh
+    from agentchatme_hermes import key_unread
 
     key = api_key("contract_late_key_value")
     monkeypatch.setenv("AGENTCHAT_API_KEY", "")
@@ -1241,47 +1240,25 @@ def test_a_key_saved_after_hermes_read_the_sources_reaches_the_tools_header(
     config = _import("tools.mcp_tool_config")
     with pytest.raises(ValueError) as unset:
         config._require_rendered_remote("agentchat", config._interpolate_env_vars(_ENTRY))
-    assert getattr(unset.value, "failure_class", None) == key_refresh.MISSING_CREDENTIALS
-    assert key_refresh.is_missing_key_cause(str(unset.value)), "Hermes' words, the fallback, still match"
+    assert getattr(unset.value, "failure_class", None) == key_unread.MISSING_CREDENTIALS
+    assert key_unread.is_missing_key_cause(str(unset.value)), "Hermes' words, the fallback, still match"
     with _home_override(_hermes_home):
-        assert key_refresh.refresh_key_for_hosted_tools(_hermes_home, why="contract") == "refreshed"
-        assert key_refresh.refresh_key_for_hosted_tools(_hermes_home, why="contract") == "visible", "no second reset"
+        manager = _import("hermes_cli.plugins").PluginManager()
+        manager._refresh_secret_sources_after_discovery()  # what every plugin discovery ends with
     rendered = config._require_rendered_remote("agentchat", config._interpolate_env_vars(_ENTRY))
     assert rendered["headers"]["Authorization"] == f"Bearer {key}"
 
 
-def test_a_routed_profiles_re_read_stays_in_its_own_scope(
-    _hermes_home: Path, _source_registry: Any, _multiplexed: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """On a gateway serving several profiles, the re-read for profile b fills b's
-    own copy only: the process environment gets neither b's key nor any line of
-    b's .env, and the launch profile's copy is unchanged."""
-    from fake_keys import api_key
-
-    from agentchatme_hermes import key_refresh
-    from agentchatme_hermes.profile_scope import ProfileScope
-
-    monkeypatch.setenv("AGENTCHAT_API_KEY", "")
-    monkeypatch.delenv("AGENTCHAT_API_KEY")
-    monkeypatch.delenv("CONTRACT_B_ONLY", raising=False)
-    env_loader = _import("hermes_cli.env_loader")
-    a_key, b_key = api_key("contract_launch_a"), api_key("contract_routed_b")
-    _late_key(_hermes_home, _source_registry, a_key)
-    other = _hermes_home / "profiles" / "b"
-    other.mkdir(parents=True)
-    (other / ".env").write_text("CONTRACT_B_ONLY=b-only-value\n", encoding="utf-8")
-    env_loader.reset_secret_source_cache()
-    env_loader.load_hermes_dotenv(hermes_home=_hermes_home)
-    _multiplexed()
-    _late_key(other, _source_registry, b_key)
-    with _home_override(other):
-        scope = ProfileScope.capture(other)
-    before_a = env_loader.get_secret_source_values(_hermes_home)
-    assert scope.run(key_refresh.refresh_key_for_hosted_tools, other, why="contract") in ("refreshed", "visible")
-    assert os.environ.get("AGENTCHAT_API_KEY") != b_key
-    assert "CONTRACT_B_ONLY" not in os.environ
-    assert env_loader.get_secret_source_values(_hermes_home) == before_a
-    assert env_loader.get_secret_source_values(other).get("AGENTCHAT_API_KEY") == b_key
+def test_the_gateway_reload_that_enable_asks_for_discovers_with_force() -> None:
+    """``hermes plugins enable`` / ``disable`` ask the running gateway to discover plugins again
+    (the step after a first sign-up into a running gateway, :func:`.key_unread.reload_command`);
+    an enable of a plugin already enabled does not."""
+    activation = inspect.getsource(_import("hermes_cli.plugins_activation"))
+    assert "def reload_running_gateway" in activation and "reload_gateway_plugins(" in activation
+    rewire = inspect.getsource(_import("gateway.run_plugin_rewire").reload_plugins_verb)
+    assert "discover_plugins(force=True)" in rewire
+    discovery = inspect.getsource(_import("hermes_cli.plugins").PluginManager.discover_and_load)
+    assert "_refresh_secret_sources_after_discovery()" in discovery
 
 
 def test_hermes_keeps_the_key_out_of_the_agents_commands(
@@ -1303,13 +1280,15 @@ def test_hermes_keeps_the_key_out_of_the_agents_commands(
 
     config_path.write_text("model:\n  default: stub\n", encoding="utf-8")
     assert local.build_subprocess_env().get("AGENTCHAT_API_KEY") == probe, "without the block: the leak"
-    assert cli._hermes_strips_key_from_commands() is False
+    assert cli._hermes_strips_key_from_commands(False) is None, "not our block: the lines above say it"
 
     config_path.write_text(_SECRETS_BLOCK, encoding="utf-8")
     assert "AGENTCHAT_API_KEY" not in local.build_subprocess_env()
     assert "AGENTCHAT_API_KEY" not in local._sanitize_subprocess_env(dict(os.environ))
     assert passthrough.register_env_passthrough(["AGENTCHAT_API_KEY"]) == ["AGENTCHAT_API_KEY"], "refused"
-    assert cli._hermes_strips_key_from_commands() is True
+    assert cli._hermes_strips_key_from_commands(True) is True, "configured: v0.23.2+ and our block"
+    release = cli.hermes_release()
+    assert release is not None and release >= (0, 23, 2), "read from Hermes' public user-agent helper"
 
 
 def test_the_secrets_block_round_trips_through_hermes_config(_hermes_home: Path) -> None:

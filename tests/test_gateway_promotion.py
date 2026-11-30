@@ -191,7 +191,6 @@ def _setup(monkeypatch: pytest.MonkeyPatch, tmp_path: Any, fails: list[bool]) ->
         "_reconcile_mcp_registration",
     ):
         monkeypatch.setattr(_register, name, lambda *_a: None)
-    monkeypatch.setattr(_register.ActivationWatcher, "_key_arrived_late", lambda self: None)
     return home, leaders
 
 

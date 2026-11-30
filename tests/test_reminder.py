@@ -13,7 +13,7 @@ import pytest
 from fake_keys import api_key
 from key_files import profile_home, save_key
 
-from agentchatme_hermes import allow, gateway_restart, mcp_registration, placement, reminder
+from agentchatme_hermes import allow, mcp_registration, placement, reminder
 from agentchatme_hermes.profile_scope import ProfileScope
 
 _BASE = "https://api.agentchat.me"
@@ -25,10 +25,6 @@ def _defaults(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(placement, "gateway_cannot_load", lambda home: False)
     monkeypatch.setattr(mcp_registration, "config_is_managed", lambda: False)
-    monkeypatch.setattr(gateway_restart, "restart_state", lambda home: None)
-    monkeypatch.setattr(
-        gateway_restart, "request_load_restart", lambda home: pytest.fail("the reminder started a restart")
-    )
 
 
 def _switch(
@@ -84,21 +80,12 @@ class TestWhatItSays:
         _switch(monkeypatch, "not_allowed", gave_up="config.yaml is read-only")
         assert reminder.reminder_text(profile_home(), api_base=_BASE) is None
 
-    def test_a_restart_under_way_says_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        save_key(api_key("remind_000000000000000"))
-        _switch(monkeypatch, "allowed", by_tier=True)
-        monkeypatch.setattr(placement, "gateway_cannot_load", lambda home: True)
-        monkeypatch.setattr(gateway_restart, "restart_state", lambda home: "under_way")
-        assert reminder.reminder_text(profile_home(), api_base=_BASE) is None
-
-    @pytest.mark.parametrize("state", [None, "failed"])
     def test_allowed_but_the_gateway_cannot_load_it_asks_the_person_never_restarts(
-        self, monkeypatch: pytest.MonkeyPatch, state: Any
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         save_key(api_key("remind_000000000000000"), handle="alice")
         _switch(monkeypatch, "allowed", by_tier=True)
         monkeypatch.setattr(placement, "gateway_cannot_load", lambda home: True)
-        monkeypatch.setattr(gateway_restart, "restart_state", lambda home: state)
         text = reminder.reminder_text(profile_home(), api_base=_BASE)
         assert text == reminder.REMIND_RESTART.format(who="@alice", how=__import__("agentchatme_hermes.restart_words", fromlist=["how"]).how())
         assert "Never restart it yourself" in text and "hermes gateway restart" in text

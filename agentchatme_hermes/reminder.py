@@ -5,10 +5,10 @@ allow``), and nobody writes to an agent that has never written to anyone: a remi
 incoming messages would never fire. People forget, are busy, or were away when the agent joined.
 So the plugin asks the agent to remind its person, in the next turn the person starts and at most
 once a day, until the person decides: Allow (it stops: the tools work) or Don't allow (it stops:
-the decision is respected). Where the gateway still needs the one restart a first install needs and
-no restart is under way (:mod:`.gateway_restart`: Windows, a failed one, or the person allowed
-before the install), the reminder asks the person for it. The reminder itself never starts a
-restart: only a person's yes does. It is not given where the person cannot act on it (a
+the decision is respected). Where the gateway still needs the one restart a first install needs on a
+Hermes that cannot load a new plugin's dependency live (v0.23.4 and earlier), the reminder asks the
+person for it, in their surface's words. The plugin never restarts the gateway itself. It is not
+given where the person cannot act on it (a
 package-managed or hand-written tools entry, a yes that could not be written).
 
 Mechanism: Hermes' ``pre_llm_call`` hook (public, in every Hermes the plugin accepts): once per
@@ -65,7 +65,7 @@ def reminder_text(home: Path, *, api_base: str) -> str | None:
     """The reminder this profile needs now (run in its scope), or ``None``: not set up (the setup
     line in the system prompt covers sign-up), allowed and running or restarting, declined, or a
     step the person cannot take here. Reads only: it never starts a restart."""
-    from . import allow, gateway_restart
+    from . import allow
     from .config import profile_handles, resolve_key
     from .mcp_registration import config_is_managed
     from .placement import gateway_cannot_load
@@ -81,7 +81,7 @@ def reminder_text(home: Path, *, api_base: str) -> str | None:
         if config_is_managed() or entry == "user_managed":
             return None  # /agentchat allow cannot ask here: the operator writes the entry
         return REMIND_ALLOW.format(who=who)
-    if switch.by_tier and gateway_cannot_load(home) and gateway_restart.restart_state(home) != "under_way":
+    if switch.by_tier and gateway_cannot_load(home):
         from . import restart_words
 
         return REMIND_RESTART.format(who=who, how=restart_words.how())

@@ -1087,7 +1087,7 @@ class TestTheKeyFileDecidesDoctorLines:
         monkeypatch.setenv(ENV_API_KEY, TWO)
         monkeypatch.setattr(key_source, "source_supported", lambda: True)
         monkeypatch.setattr(secrets_registration, "inspect_block", lambda: "missing")
-        monkeypatch.setattr(cli, "_hermes_strips_key_from_commands", lambda: None)
+        monkeypatch.setattr(cli, "_hermes_strips_key_from_commands", lambda ours: None)
         lines: list[tuple[str, str]] = []
         cli._doctor_secrets_checks(
             resolve_key(),

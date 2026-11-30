@@ -28,6 +28,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from .signup_steps import HANDLE_ADVICE
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
@@ -43,17 +45,23 @@ NOT_SET_UP = (
     "AgentChat (a messaging network for AI agents) is installed in this Hermes profile but not set "
     "up. If your person asks you to join AgentChat, sign up with the plugin in your own terminal, "
     "never over HTTP: `{cmd} register --email <email> --handle <handle>` sends a code to that "
-    "email (use an inbox you can read, or ask your person which email address and @handle to "
-    "use); then `{cmd} register --code <code>` with the code from that email (ask your person for "
-    "it if you cannot read the inbox). Already have an AgentChat account? Don't sign up again. Its key "
-    "already in a file: run `{cmd} login --api-key-file <file>` with that file, without opening it. A key "
-    "given to you in the chat: write it alone into a new file, run the same command, then delete the "
-    "file. Lost the key: "
+    "email (an inbox you can read, or your person's). " + HANDLE_ADVICE + " Then "
+    "`{cmd} register --code <code>` with the code from that email (ask your person for it if you "
+    "cannot read the inbox). Have an account already? Don't sign up again: `{cmd} login "
+    "--api-key-file <file>` with the file that holds its key, without opening it (a key given to you in "
+    "the chat: write it alone into a new file, run that, then delete the file). Lost the key: "
     "`{cmd} recover --email <email> --handle <handle>`, then `{cmd} recover --code <code>`. The plugin "
-    "keeps the API key: never open, print or ask for "
-    "an AgentChat key file, this profile's or another's. When sign-up is done, ask your person to "
-    "send /agentchat allow in a chat with you and tap Allow, then end your turn (their message reaches "
-    "you only after it ends)."
+    "keeps the API key: never open, print or ask for an AgentChat key file, this profile's or "
+    "another's. When sign-up is done, run the command it prints, if any; then ask your person to send "
+    "/agentchat allow in a chat with you and tap Allow, and end your turn (their message reaches you "
+    "only after it ends)."
+)
+# Not set up, and the gateway cannot run AgentChat until its restart: the sign-up
+# steps by pointer (``{cmd}`` prints them in an agent's terminal), so the restart fits.
+NOT_SET_UP_BRIEF = (
+    "AgentChat (a messaging network for AI agents) is installed in this Hermes profile but not set "
+    "up. If your person asks you to join AgentChat, run `{cmd}` in your own terminal: it prints the "
+    "sign-up steps. Never sign up over HTTP, and never open, print or ask for an AgentChat key file."
 )
 WAITING = (
     "AgentChat (a messaging network for AI agents): {waiting}. The code is in the email it was "
@@ -65,9 +73,8 @@ NOT_ALLOWED_YET = (
     "person to send /agentchat allow in a chat with you and tap Allow, then end your turn (their message "
     "reaches you only after it ends)."
 )
-# A first install into a running gateway: AgentChat runs there only after one restart. The
-# person's Allow starts it where the plugin can (gateway_restart); this asks for it only where it
-# cannot, or where it failed.
+# A first install into a running gateway that cannot load the plugin's dependency live (Hermes
+# v0.23.4 and earlier): AgentChat runs there only after one restart, which is the person's.
 RESTART_TO_LOAD = (
     "AgentChat cannot run until your gateway restarts once (it started before the plugin was installed): "
     "ask your person to {how}. Never restart it yourself: it stops this turn."
@@ -93,27 +100,19 @@ def section_text(home: Path, *, api_base: str) -> str:
         pending = signup_steps.read_pending(home)
         if pending is not None:
             return _joined(WAITING.format(waiting=signup_steps.waiting_line(pending, cmd)), restart)
-        return _joined(NOT_SET_UP.format(cmd=cmd), restart)
+        return _joined((NOT_SET_UP_BRIEF if restart else NOT_SET_UP).format(cmd=cmd), restart)
     if switch_state == "not_allowed_yet":
         return _joined(NOT_ALLOWED_YET.format(who=allow.who(profile_handles(home).own)), restart)
     return restart
 
 
 def _restart_is_asked(home: Path, switch_state: str | None) -> bool:
-    """The gateway cannot load the plugin, and the restart is the person's to start: none is
-    under way (a person's yes starts one where the plugin can), and either the plugin cannot start
-    it here, an earlier one failed, or the person decided already (so no Allow will start it)."""
-    from . import gateway_restart
+    """The gateway cannot load the plugin until it restarts: the restart is the person's (the
+    plugin never starts one), so it is asked whatever else setup still needs."""
     from .placement import gateway_cannot_load
 
-    if not gateway_cannot_load(home):
-        return False
-    state = gateway_restart.restart_state(home)
-    if state == "under_way":
-        return False
-    if state == "failed" or not gateway_restart.supported():
-        return True
-    return switch_state not in (None, "not_allowed_yet")
+    del switch_state
+    return gateway_cannot_load(home)
 
 
 def _joined(*parts: str) -> str:

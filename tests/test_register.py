@@ -1112,26 +1112,16 @@ class TestActivationInTheProfilesScope:
         assert watcher._thread is not None and watcher._thread.name == "agentchat-activation"
         watcher._thread.join(5.0)
 
-    @pytest.mark.parametrize("late", [True, False], ids=["late-start", "start-at-register"])
-    def test_a_late_start_has_hermes_read_the_key_again_before_the_placements(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, late: bool
-    ) -> None:
-        """Desktop, Nov 29: the plugin loaded before the agent signed up, so
-        Hermes had read the profile's sources without the key and never read
-        them again; the tools' header stayed unresolved. A start after
-        ``register()`` has Hermes read them again, before the tools' entry is
-        placed (so the connect Hermes starts for it reads the key). At
-        ``register()`` Hermes reads them itself right after plugin discovery."""
+    def test_a_late_start_never_reads_hermes_sources_again(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        """Nous review of 0.9.3 (R1): a start after ``register()`` places what it places and leaves
+        Hermes' secret sources to Hermes (its own reload after the plugin loads again)."""
         from types import SimpleNamespace
 
-        from agentchatme_hermes import _register, key_refresh
+        from agentchatme_hermes import _register
         from agentchatme_hermes._register import ActivationWatcher
 
         home = tmp_path / ".hermes"
         order: list[str] = []
-        monkeypatch.setattr(
-            key_refresh, "refresh_key_for_hosted_tools", lambda h, *, why: order.append("refresh") or "refreshed"
-        )
         monkeypatch.setattr(_register, "load_config", lambda **kw: SimpleNamespace(api_base="https://x", key_notes=()))
         monkeypatch.setattr(_register, "_split_identity", lambda config: None)
         monkeypatch.setattr(
@@ -1143,10 +1133,9 @@ class TestActivationInTheProfilesScope:
         for name in ("_reconcile_key_store", "_reconcile_secrets_block", "_reconcile_mcp_registration"):
             monkeypatch.setattr(_register, name, lambda *_a, _n=name: order.append(_n))
         watcher = ActivationWatcher(hermes_home=home, profile="default", gateway_mode=True)
-        watcher._late = late
         assert watcher.try_activate() == "active"
-        placements = ["_reconcile_key_store", "_reconcile_secrets_block", "_reconcile_mcp_registration"]
-        assert order == (["refresh", *placements] if late else placements)
+        assert order == ["_reconcile_key_store", "_reconcile_secrets_block", "_reconcile_mcp_registration"]
+        assert not hasattr(watcher, "_key_arrived_late")
         watcher.close()
 
 
