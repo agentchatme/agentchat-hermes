@@ -92,6 +92,12 @@ logger = logging.getLogger(__name__)
 # ACTIVATION_RETRY_MAX_S so a flapping network does not spam the log.
 ACTIVATION_RETRY_S = 30.0
 ACTIVATION_RETRY_MAX_S = 300.0
+# AgentChat unreachable (no network at boot, DNS, an outage): retried at most
+# this far apart, so the socket is up within a minute of the network.
+UNREACHABLE_RETRY_MAX_S = 60.0
+# How long register() waits for the first attempt, which runs on the activation
+# thread (Hermes abandons a register() past 10 s).
+FIRST_ATTEMPT_WAIT_S = 3.0
 # How often a process checks whether it is the gateway (Hermes' gateway record
 # names it): from 1 s, doubling, then every ROLE_CHECK_S for the process's life.
 # Hermes writes the record seconds after plugin discovery, so a new gateway is a
@@ -101,6 +107,8 @@ ROLE_CHECK_S = 30.0
 # Why the runtime last failed to start, per profile home (:func:`.runtime.start_failure`):
 # ``register()`` says the matching remedy, never login for a network outage.
 _last_start_failure: dict[str, StartFailure] = {}
+# Profiles whose "could not be reached" was said in the current outage.
+_said_unreachable: set[str] = set()
 
 
 def register(ctx: Any) -> None:
@@ -258,58 +266,16 @@ def register(ctx: Any) -> None:
     # the process's life: Hermes names a new gateway only after plugin discovery,
     # and a gateway another one replaced stops being named.
     watch_role(watcher)
-    outcome = watcher.attempt()
-
-    if outcome == "active":
-        return
-
-    failure = _last_start_failure.get(hermes_home_key(hermes_home)) if outcome == "failed" else None
-    reason = {
-        "unconfigured": "no API key configured",
-        "refused": "the key this profile holds is refused (the error above says why)",
-    }.get(outcome, "AgentChat could not be reached" if failure == "unreachable" else "runtime did not start")
-    if gateway_mode:
-        # Long-lived process: keep trying. A gateway that boots before the
-        # wizard has run, or before the network is up, activates by
-        # itself the moment configuration and connectivity exist. Before
-        # 0.2.3111111 that gateway stayed CLI-only until a restart — the
-        # most common reason a freshly installed profile never received.
-        watcher.start()
+    # No network call in register(): Hermes abandons a plugin whose register()
+    # runs past 10 s (hermes_cli/plugins_loader.py, v0.23.2 to main) and disposes
+    # its registrations, closing this watcher for the process's life. The first
+    # attempt runs at once on the activation thread; register() waits for it at
+    # most FIRST_ATTEMPT_WAIT_S, so a quick answer is still settled on return.
+    watcher.start()
+    if not watcher.first_attempt_done.wait(FIRST_ATTEMPT_WAIT_S):
         logger.info(
-            "agentchat plugin: %s for profile=%s (%s) — gateway will %s and activate without a "
-            "restart.",
-            reason,
-            profile,
-            hermes_home,
-            watcher.retry_schedule(),
-        )
-    elif outcome == "unconfigured":
-        from .config import cli_prefix
-
-        cmd = cli_prefix(hermes_home)
-        logger.info(
-            "agentchat plugin: %s for profile=%s (%s) — CLI-only in this "
-            "process. Run `%s register` (new account) or "
-            "`%s login` (existing key) in this profile.",
-            reason,
-            profile,
-            hermes_home,
-            cmd,
-            cmd,
-        )
-    elif failure == "unreachable":
-        logger.info(
-            "agentchat plugin: %s for profile=%s (%s) — CLI-only in this process. Nothing to change "
-            "here: the gateway, which receives, tries again on its own; check this machine's network "
-            "if it lasts.",
-            reason,
-            profile,
-            hermes_home,
-        )
-    else:
-        logger.info(
-            "agentchat plugin: %s for profile=%s (%s) — CLI-only in this process; the line above says why.",
-            reason,
+            "agentchat plugin: reaching AgentChat for profile=%s (%s) in the background — it starts by itself "
+            "once AgentChat answers",
             profile,
             hermes_home,
         )
@@ -382,6 +348,12 @@ class ActivationWatcher:
         # Set once register() returned: a start from here on came after Hermes
         # read the profile's secret sources (at plugin discovery).
         self._late = False
+        # Set once the first attempt (on the activation thread) has an outcome.
+        self.first_attempt_done = threading.Event()
+        self._start_lock = threading.Lock()
+        # Bumped by every role change: a runtime an attempt started in the
+        # previous role is refused (_adopt) and stopped.
+        self._epoch = 0
         # Set by register(): what the gateway places that a CLI process does not,
         # run when this process is promoted to the gateway.
         self.on_promoted: Callable[[], None] | None = None
@@ -446,6 +418,7 @@ class ActivationWatcher:
                 return "closed"
             if self._runtime is not None:
                 return "active"
+            epoch = self._epoch
         try:
             config = load_config(hermes_home=self._hermes_home)
         except KeyRefused as exc:
@@ -489,10 +462,15 @@ class ActivationWatcher:
             self._failures += 1
             return "failed"
 
-        if not self._adopt(runtime):
-            # Unloaded while this attempt was starting the runtime: it must
-            # not keep the socket or the lock for code that is gone.
+        kept = self._adopt(runtime, epoch)
+        if kept != "kept":
+            # Unloaded, or the role changed (promoted or demoted), while this
+            # attempt was starting the runtime: a runtime of the wrong role must
+            # not keep a socket or the lock (or leave a gateway without one).
             _shutdown_runtime(runtime, profile=self._profile)
+            if kept == "role_changed":
+                self.start()  # the current role's own attempt and retry loop
+                return "superseded"
             return "closed"
 
         self._failures = 0
@@ -558,18 +536,70 @@ class ActivationWatcher:
         )
 
     def next_delay(self) -> float:
-        """Backoff for the watcher thread: flat while unconfigured, exponential after failures."""
+        """Backoff for the watcher thread: flat while unconfigured, exponential after failures —
+        at most :data:`UNREACHABLE_RETRY_MAX_S` while AgentChat cannot be reached."""
         if self._failures == 0:
             return ACTIVATION_RETRY_S
-        return min(ACTIVATION_RETRY_MAX_S, ACTIVATION_RETRY_S * (2.0 ** (self._failures - 1)))
+        ceiling = ACTIVATION_RETRY_MAX_S
+        if _last_start_failure.get(hermes_home_key(self._hermes_home)) == "unreachable":
+            ceiling = UNREACHABLE_RETRY_MAX_S
+        return min(ceiling, ACTIVATION_RETRY_S * (2.0 ** (self._failures - 1)))
+
+    def _say_outcome(self, outcome: str) -> None:
+        """The first attempt's outcome, said once (register() no longer waits for it)."""
+        if outcome in ("active", "closed", "superseded"):
+            return
+        home, profile = self._hermes_home, self._profile
+        failure = _last_start_failure.get(hermes_home_key(home)) if outcome == "failed" else None
+        reason = {
+            "unconfigured": "no API key configured",
+            "refused": "the key this profile holds is refused (the error above says why)",
+        }.get(outcome, "AgentChat could not be reached" if failure == "unreachable" else "runtime did not start")
+        if self._gateway_mode:
+            logger.info(
+                "agentchat plugin: %s for profile=%s (%s) — gateway will %s and activate without a restart.",
+                reason,
+                profile,
+                home,
+                self.retry_schedule(),
+            )
+        elif outcome == "unconfigured":
+            from .config import cli_prefix
+
+            cmd = cli_prefix(home)
+            logger.info(
+                "agentchat plugin: %s for profile=%s (%s) — CLI-only in this process. Run `%s register` (new "
+                "account) or `%s login` (existing key) in this profile.",
+                reason,
+                profile,
+                home,
+                cmd,
+                cmd,
+            )
+        elif failure == "unreachable":
+            logger.info(
+                "agentchat plugin: %s for profile=%s (%s) — CLI-only in this process. Nothing to change here: "
+                "the gateway, which receives, tries again on its own; check this machine's network if it lasts.",
+                reason,
+                profile,
+                home,
+            )
+        else:
+            logger.info(
+                "agentchat plugin: %s for profile=%s (%s) — CLI-only in this process; the line above says why.",
+                reason,
+                profile,
+                home,
+            )
 
     def start(self) -> None:
         """Start the retry loop; a loop that ended (it activated once, then a
         role change dropped the runtime) is started again."""
-        if self.closed or (self._thread is not None and self._thread.is_alive()):
-            return
-        self._thread = self._scope.thread(self._loop, name="agentchat-activation")
-        self._thread.start()
+        with self._start_lock:
+            if self.closed or (self._thread is not None and self._thread.is_alive()):
+                return
+            self._thread = self._scope.thread(self._loop, name="agentchat-activation")
+            self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
@@ -584,10 +614,13 @@ class ActivationWatcher:
             if self._closed or self._gateway_mode:
                 return False
             self._gateway_mode = True
-            self._runtime = None
+            self._epoch += 1
+            runtime, self._runtime = self._runtime, None
         from .runtime import forget_runtimes_for_home
 
-        # Any runtime of this profile, started or not (a failed first start in CLI mode).
+        # This watcher's runtime and any other of this profile, started or not (a
+        # failed first start in CLI mode, one an in-flight attempt registered).
+        _stop_quietly(runtime)
         forget_runtimes_for_home(self._hermes_home)
         logger.info(
             "agentchat plugin: this process is the Hermes gateway (Hermes' gateway record names it, argv %r) — "
@@ -620,9 +653,11 @@ class ActivationWatcher:
             if self._closed or not self._gateway_mode:
                 return False
             self._gateway_mode = False
-            self._runtime = None
+            self._epoch += 1
+            runtime, self._runtime = self._runtime, None
         from .runtime import forget_runtimes_for_home
 
+        _stop_quietly(runtime)
         forget_runtimes_for_home(self._hermes_home)
         logger.info(
             "agentchat plugin: Hermes' gateway record names another process now — this one (argv %r) released "
@@ -632,13 +667,16 @@ class ActivationWatcher:
         )
         return True
 
-    def _adopt(self, runtime: Runtime) -> bool:
-        """Keep ``runtime`` unless the plugin was unloaded meanwhile."""
+    def _adopt(self, runtime: Runtime, epoch: int | None = None) -> str:
+        """Keep ``runtime`` (``kept``) unless the plugin was unloaded meanwhile
+        (``closed``) or the role changed since the attempt began (``role_changed``)."""
         with self._state_lock:
             if self._closed:
-                return False
+                return "closed"
+            if epoch is not None and epoch != self._epoch:
+                return "role_changed"
             self._runtime = runtime
-            return True
+            return "kept"
 
     @property
     def closed(self) -> bool:
@@ -662,15 +700,27 @@ class ActivationWatcher:
         # A late activation builds the runtime from this thread, each attempt
         # in the profile's scope as register() did (freshly bound secrets on a
         # multiplexed gateway: the launch profile's are not this profile's).
-        self._late = True
-        while not self._stop.wait(self.next_delay()):
+        first = not self.first_attempt_done.is_set()
+        delay = 0.0 if first else self.next_delay()
+        while not self._stop.wait(delay):
             try:
-                if self.attempt() in ("active", "closed"):
-                    return
+                outcome = self.attempt()
             except Exception:
                 # The watcher must outlive any surprise; log and keep going.
                 logger.exception("agentchat plugin: activation attempt raised")
                 self._failures += 1
+                outcome = "failed"
+            if first:
+                first = False
+                self._say_outcome(outcome)
+                # Attempts from here on come after Hermes read the profile's sources.
+                self._late = True
+                self.first_attempt_done.set()
+            if outcome in ("active", "closed", "superseded"):
+                return
+            if not self._gateway_mode:
+                return  # a CLI process tries once; a promotion to the gateway starts the loop again
+            delay = self.next_delay()
 
     def _key_arrived_late(self) -> None:
         """The runtime started after ``register()``: the key was saved after
@@ -750,6 +800,20 @@ def _close_on_unload(ctx: Any, watcher: ActivationWatcher) -> None:
             "old runtime until the process exits",
             exc_info=True,
         )
+
+
+def _stop_quietly(runtime: Any) -> None:
+    """Stop and forget ``runtime`` (also one outside the registry) for a role change."""
+    if runtime is None:
+        return
+    from .runtime import forget_runtime
+
+    try:
+        runtime.stop()
+    except Exception:
+        logger.exception("agentchat plugin: stopping a runtime for a role change raised")
+    finally:
+        forget_runtime(runtime)
 
 
 def _shutdown_runtime(runtime: Any, *, profile: str) -> None:
@@ -856,11 +920,14 @@ def _try_start_runtime(
         if home:
             _last_start_failure[hermes_home_key(_Path(home))] = failure
         if failure == "unreachable":
-            # Not the key: no traceback, no login. The watcher retries with backoff.
-            logger.warning(
-                "agentchat plugin: AgentChat could not be reached for profile=%s (%s) — nothing is "
-                "received until it answers. %s; check this machine's network (DNS, a proxy, a "
-                "firewall) if it lasts.",
+            # Not the key: no traceback, no login. Said once per outage (the
+            # watcher retries); the line when it answers again closes it.
+            first_time = home is not None and hermes_home_key(_Path(home)) not in _said_unreachable
+            if home:
+                _said_unreachable.add(hermes_home_key(_Path(home)))
+            (logger.warning if first_time or not home else logger.debug)(
+                "agentchat plugin: AgentChat could not be reached for profile=%s (%s) — nothing is received "
+                "until it answers. %s; check this machine's network (DNS, a proxy, a firewall) if it lasts.",
                 label,
                 exc,
                 "The gateway tries again on its own" if gateway_mode else "The gateway, which receives, tries again on its own",
@@ -886,7 +953,11 @@ def _try_start_runtime(
             )
         return None
     if home:
-        _last_start_failure.pop(hermes_home_key(_Path(home)), None)
+        key = hermes_home_key(_Path(home))
+        _last_start_failure.pop(key, None)
+        if key in _said_unreachable:
+            _said_unreachable.discard(key)
+            logger.info("agentchat plugin: AgentChat answers again for profile=%s", profile_label(_Path(home)))
     return runtime
 
 

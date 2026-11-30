@@ -293,6 +293,19 @@ def _state_record_pid(home: Path) -> int | None:
     return pid if isinstance(pid, int) and not isinstance(pid, bool) else None
 
 
+def _own_pid_namespace() -> str | None:
+    """This process's pid namespace as Hermes records it (``process_identity.pid_namespace_id``)."""
+    try:
+        from process_identity import pid_namespace_id  # type: ignore[import-not-found]
+    except Exception:
+        return None
+    try:
+        value = pid_namespace_id()
+    except Exception:
+        return None
+    return value if isinstance(value, str) and value else None
+
+
 def gateway_record_role(pid: int | None = None, homes: list[Path] | None = None) -> Role:
     """What Hermes' gateway record says about ``pid`` (this process):
 
@@ -325,6 +338,9 @@ def gateway_record_role(pid: int | None = None, homes: list[Path] | None = None)
         if not isinstance(named, int) or isinstance(named, bool):
             continue
         found_record = True
+        theirs_ns, ours_ns = record.get("pidns"), _own_pid_namespace()
+        if isinstance(theirs_ns, str) and theirs_ns and ours_ns is not None and theirs_ns != ours_ns:
+            continue  # a gateway in another pid namespace (a container sharing the volume): says nothing here
         if named == me:
             if _same_incarnation(record.get("start_time"), _own_start_time(me)) is not False:
                 return "me"

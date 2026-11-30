@@ -42,9 +42,18 @@ def test_nobody_is_told_reload_mcp() -> None:
         assert "reload" not in restart_words.how(surface)
 
 
-def test_a_named_profile_gets_its_own_command(tmp_path: Path) -> None:
+def test_a_named_profile_is_restarted_by_its_host_gateway(tmp_path: Path) -> None:
+    """Hermes' default multiplexing: `hermes -p NAME gateway restart` only re-serves the
+    profile and reloads no plugin; the host's restart does."""
     profile = tmp_path / ".hermes" / "profiles" / "growth"
     profile.mkdir(parents=True)
+    assert restart_words.how("cli", home=profile) == "run `hermes gateway restart`"
+
+
+def test_only_a_standalone_profile_gets_its_own_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    profile = tmp_path / ".hermes" / "profiles" / "growth"
+    profile.mkdir(parents=True)
+    monkeypatch.setattr(restart_words, "_standalone", lambda home: True)
     assert restart_words.how("cli", home=profile) == "run `hermes -p growth gateway restart`"
 
 
@@ -82,7 +91,10 @@ def test_an_agentchat_reply_in_desktop_names_only_desktops_way(monkeypatch: pyte
     ("profile", "said"),
     [("agentchat", "hermes -p agentchat gateway restart"), ("agentchat-lab", "hermes -p agentchat-lab gateway restart")],
 )
-def test_a_profile_named_like_the_plugin_keeps_its_name(tmp_path: Path, profile: str, said: str) -> None:
+def test_a_profile_named_like_the_plugin_keeps_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str, said: str
+) -> None:
+    monkeypatch.setattr(restart_words, "_standalone", lambda home: True)
     home = tmp_path / ".hermes" / "profiles" / profile
     home.mkdir(parents=True)
     assert restart_words.command(home) == said
@@ -94,4 +106,5 @@ def test_the_profile_the_caller_runs_for_is_named_without_passing_it(
     home = tmp_path / ".hermes" / "profiles" / "growth"
     home.mkdir(parents=True)
     monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setattr(restart_words, "_standalone", lambda home: True)
     assert restart_words.how("cli") == "run `hermes -p growth gateway restart`"
