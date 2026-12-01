@@ -1913,14 +1913,15 @@ def _hermes_strips_key_from_commands(block_is_ours: bool) -> bool | None:
     From public facts only: Hermes v0.23.2 and later read any ``*_key_env`` field of a profile's
     ``config.yaml`` as naming a credential and strip that variable from every child they spawn
     (``tools/environments/local_env_policy.py``), and our ``secrets.agentchat`` block carries
-    ``api_key_env: AGENTCHAT_API_KEY``. ``True``: both hold (configured, not probed); ``False``:
-    this Hermes is older; ``None``: its release cannot be read, or the block is not ours (the
-    lines above say so).
+    ``api_key_env: AGENTCHAT_API_KEY``. ``True``: our block, on a Hermes that is v0.23.2 or later
+    or does not report its release (the plugin requires v0.23.2: ``requires_hermes``) —
+    configured, not probed; ``False``: this Hermes reports an older release; ``None``: the block
+    is not ours (the lines above say so).
     """
-    release = hermes_release()
-    if release is None or not block_is_ours:
+    if not block_is_ours:
         return None
-    return release >= (0, 23, 2)
+    release = hermes_release()
+    return release is None or release >= (0, 23, 2)
 
 
 def _fix_key_file_access(

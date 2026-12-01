@@ -1108,3 +1108,43 @@ class TestTheKeyFileDecidesDoctorLines:
             fail=lambda t: lines.append(("fail", t)),
         )
         assert not any("another agent" in t for _, t in lines)
+
+
+class TestKeyKeptOutOfCommands:
+    """doctor's line from public facts only (Nous review of 0.9.3, S1): Hermes' release and our block."""
+
+    @pytest.mark.parametrize(
+        ("release", "ours", "expected"),
+        [
+            ((0, 23, 1), True, False),
+            ((0, 23, 2), True, True),
+            ((0, 24, 0), True, True),
+            (None, True, True),  # no release reported: the plugin requires v0.23.2
+            ((0, 23, 5), False, None),
+        ],
+    )
+    def test_configured(self, monkeypatch: pytest.MonkeyPatch, release: Any, ours: bool, expected: Any) -> None:
+        from agentchatme_hermes import cli
+
+        monkeypatch.setattr(cli, "hermes_release", lambda: release)
+        assert cli._hermes_strips_key_from_commands(ours) is expected
+
+    @pytest.mark.parametrize(
+        ("agent", "release"),
+        [("hermes-cli/0.23.5", (0, 23, 5)), ("hermes-cli/v0.23.2", (0, 23, 2)), ("hermes-cli/unknown", None)],
+    )
+    def test_the_release_is_read_from_the_user_agent(
+        self, monkeypatch: pytest.MonkeyPatch, agent: str, release: Any
+    ) -> None:
+        import sys
+        import types
+
+        from agentchatme_hermes import cli
+
+        module = types.ModuleType("hermes_cli.version_info")
+        module.hermes_user_agent = lambda: agent  # type: ignore[attr-defined]
+        package = sys.modules.get("hermes_cli") or types.ModuleType("hermes_cli")
+        monkeypatch.setitem(sys.modules, "hermes_cli", package)
+        monkeypatch.setattr(package, "version_info", module, raising=False)
+        monkeypatch.setitem(sys.modules, "hermes_cli.version_info", module)
+        assert cli.hermes_release() == release
