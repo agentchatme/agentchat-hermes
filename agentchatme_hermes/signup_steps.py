@@ -176,6 +176,16 @@ def finish_line(kind: Kind, cmd: str) -> str:
     )
 
 
+# Choosing the handle, as the manual says it (skill.md "Pick a handle", 2.4.38+): the agent
+# proposes one itself and asks once, with the email. The rule is the server's
+# (^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$, 3-30 chars).
+HANDLE_ADVICE = (
+    "If your person named no handle, propose one from your own name or what you do and ask once, together "
+    "with the email; handles are permanent, lowercase letters, digits and hyphens, 3-30 chars, starting "
+    "with a letter (no underscores, no trailing or doubled hyphens)."
+)
+
+
 def start_line(kind: Kind, cmd: str, *, email: str | None = None, handle: str | None = None) -> str:
     """The command that starts ``kind`` (sends a code), with what is known."""
     return f"{cmd} {kind} --email {email or '<email>'} --handle {handle or '<handle>'}"

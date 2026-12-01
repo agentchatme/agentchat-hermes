@@ -290,7 +290,7 @@ class TestRunningBuild:
 
         line = self._line(tmp_path, None) or ""
         assert line.startswith("the gateway still runs a release before 0.7.0 (pid 4242)")
-        assert f"restart it to load {__version__}" in line and "hermes gateway restart" in line
+        assert f"restart it to load {__version__}" in line and "hermes -p default gateway restart" in line
 
     def test_another_version(self, tmp_path: Path) -> None:
         from agentchatme_hermes._version import __version__

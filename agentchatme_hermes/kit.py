@@ -106,7 +106,9 @@ def sdk_update_command() -> str:
     if not from_hermes:
         return f"{_quoted(sys.executable)} -m pip install -U {_quoted(SDK_REQUIREMENT, always=True)}"
     if directory is None:
-        return "hermes plugins update agentchat"
+        from .profile_scope import profile_label, resolve_hermes_home
+
+        return f"hermes -p {profile_label(resolve_hermes_home())} plugins update agentchat"
     install = git_install(directory)
     if install is not None and (install.pinned or install.branch == _WORK_BRANCH):
         return newest_release_command(install)
@@ -217,12 +219,11 @@ def git_install_warning(install: GitInstall | None) -> str | None:
 
 
 def _hermes_for(directory: Path) -> str:
-    """``hermes``, or ``hermes -p <profile>`` for the profile whose
-    ``plugins/`` holds ``directory``."""
+    """``hermes -p <profile>`` for the profile whose ``plugins/`` holds ``directory``, ``-p default``
+    included: Hermes reads a sticky ``active_profile`` when no ``-p`` is given."""
     from .profile_scope import profile_label
 
-    label = profile_label(directory.parent.parent)
-    return "hermes" if label == "default" else f"hermes -p {label}"
+    return f"hermes -p {profile_label(directory.parent.parent)}"
 
 
 def _catalog_name(record: dict[str, Any]) -> str | None:

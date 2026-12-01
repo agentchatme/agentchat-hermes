@@ -96,9 +96,9 @@ from .config import (
     DEFAULT_TURN_MAX_S,
 )
 from .hosted_tools import (
-    heal_missing_key,
     hosted_server_state,
     hosted_tool_names,
+    say_failure,
     wait_for_hosted_tools,
 )
 from .model_call import (
@@ -172,6 +172,15 @@ class _Turn:
     finishing: bool = False
     """An owned turn's outcome is being recorded (exactly once)."""
 
+
+
+def _key_read_here(home: Path) -> bool | None:
+    """Has Hermes, in this process and scope, read the profile's saved key (:mod:`.key_unread`)?"""
+    from .key_unread import hermes_reads_key, key_file_holds_key, source_is_ours
+
+    if not key_file_holds_key(home) or not source_is_ours():
+        return None
+    return hermes_reads_key(home)
 
 class AgentInvoker:
     """The receive loop's runtime callbacks for one Hermes profile and account."""
@@ -304,20 +313,26 @@ class AgentInvoker:
 
     def hosted_tools_status(self) -> dict[str, Any] | None:
         """Hermes' reading of the hosted tools server for the health record
-        (``doctor`` reads it from the running gateway): its status, error and
-        tool count. ``None`` when not known."""
+        (``doctor`` and a terminal chat read it from the running gateway): its
+        status, error and tool count, and whether this gateway's Hermes has read
+        the saved key (``key_read``, :func:`.key_unread.hermes_reads_key`; ``None``
+        when the key file has none or ``secrets.agentchat`` is not the plugin's).
+        ``None`` when not known."""
         try:
             state = self._scope.run(hosted_server_state)
+            key_read = self._scope.run(_key_read_here, self._scope.home)
         except Exception:
             logger.debug("AgentInvoker: hosted tools status raised", exc_info=True)
             return None
         if state is None:
             return None
         return {
+            "key_read": key_read,
             "status": state.status,
             "error": state.error,
             "tools": state.tools,
             "needs_auth": state.needs_auth,
+            "failure_class": state.failure_class,
             "at": time.time(),
         }
 
@@ -350,18 +365,16 @@ class AgentInvoker:
 
         state = self._switch_now()
         if state not in PAUSED_STATES:
-            self._heal_if_key_unread()
+            self._say_if_tools_failed()
             self._wake_if_tools_back()
         return state
 
-    def _heal_if_key_unread(self) -> None:
-        """No hosted tools, and Hermes failed the server because
-        ``${AGENTCHAT_API_KEY}`` did not resolve: have it read the key file
-        again (rate-limited, :func:`.key_refresh.self_heal`) so its own next
-        try connects, before the next message needs the tools."""
+    def _say_if_tools_failed(self) -> None:
+        """No hosted tools, and Hermes parked the server: its cause said once in the log, with
+        Hermes' own remedy for a key the gateway has not read (:func:`.hosted_tools.say_failure`)."""
         if hosted_tool_names() != []:
             return
-        heal_missing_key(hosted_server_state())
+        say_failure(hosted_server_state())
 
     def _want_tools(self) -> None:
         with self._switch_lock:

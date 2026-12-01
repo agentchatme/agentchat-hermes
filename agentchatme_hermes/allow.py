@@ -1247,6 +1247,10 @@ def _read_command(raw_args: str, *, scope: ProfileScope) -> str | _Question:
     if switch.awaits_restart is not None:
         return status
     if switch.by_tier:
+        if _key_unread(home, api_base):
+            from .key_unread import for_the_person
+
+            return f"AgentChat tools are already allowed for {agent}, but {for_the_person(home)}.{note}"
         return f"AgentChat tools are already allowed for {agent}.{note}"
     if switch.state == "applying":
         if is_hermes_gateway_process():
@@ -1267,26 +1271,28 @@ def _write_answer(decision: Decision, *, scope: ProfileScope, agent: str) -> str
 
 
 def restart_after_yes(home: Path, *, outcome: str | None = None) -> str | None:
-    """After a person's yes, the restart it needs: the gateway cannot load the plugin until it
-    restarts (:func:`.placement.gateway_cannot_load`), or the yes was written in place over a
-    connection the running gateway keeps until it restarts (``outcome`` ``restart``). Starts
-    Hermes' graceful restart (:mod:`.gateway_restart`) and says so; where it cannot be started
-    (Windows, no gateway found, a root process), says the restart is the person's. ``None`` when
-    no restart is needed. Called only for a person's yes: ``/agentchat allow``, ``hermes agentchat
-    allow``, the wizard's Allow, and setup at a person's own terminal."""
-    from . import gateway_restart
-    from .credentials import (
-        LOAD_RESTARTING_LINE,
-        RESTARTING_FOR_YES_LINE,
-        load_restart_line,
-    )
+    """After a person's yes, the restart it needs, said to the person in their own surface's
+    words (:mod:`.restart_words`): the gateway cannot load the plugin until it restarts
+    (:func:`.placement.gateway_cannot_load`). The plugin never signals, starts or restarts the
+    gateway itself (Nous review, 0.9.4). ``None`` when no restart is needed, or when the
+    placement's own words already say it (``outcome`` ``restart``: a yes written over a
+    connection the running gateway keeps until it restarts). Called only for a person's yes:
+    ``/agentchat allow``, ``hermes agentchat allow``, the wizard's Allow, and setup at a person's
+    own terminal."""
+    from .credentials import load_restart_line
     from .placement import gateway_cannot_load
 
+    del outcome  # said by the placement's own line
     if gateway_cannot_load(home):
-        return LOAD_RESTARTING_LINE if gateway_restart.request_load_restart(home) else load_restart_line()
-    if outcome == "restart" and gateway_restart.request_load_restart(home):
-        return RESTARTING_FOR_YES_LINE
-    return None  # no restart needed, or the placement's own words say the restart is the person's
+        return load_restart_line()
+    return None
+
+
+def _key_unread(home: Path, api_base: str) -> bool:
+    """The gateway failed the hosted tools for a key it has not read (:mod:`.key_unread`)."""
+    from .key_unread import gateway_has_not_read_key
+
+    return gateway_has_not_read_key(home, api_base=api_base)
 
 
 def _written_answer(decision: Decision, *, scope: ProfileScope, agent: str) -> str:
@@ -1298,13 +1304,6 @@ def _written_answer(decision: Decision, *, scope: ProfileScope, agent: str) -> s
     api_base = _api_base(scope.home)
     if decision == "yes" and read_switch(scope.home, api_base=api_base).by_tier:
         return f"AgentChat tools are already allowed for {agent}."  # allowed meanwhile
-    if decision == "yes" and is_hermes_gateway_process():
-        # The gateway connects the entry written next from a thread that reads
-        # the key as Hermes last read this profile's sources: read them again
-        # first, in case the key was saved after that (a first install).
-        from .key_refresh import refresh_key_for_hosted_tools
-
-        refresh_key_for_hosted_tools(scope.home, why="the person allowed the AgentChat tools")
     step = place_mcp(api_base, decision=decision)
     if step.failed:
         return f"AgentChat tools: nothing changed — {step.detail}"
@@ -1316,6 +1315,13 @@ def _written_answer(decision: Decision, *, scope: ProfileScope, agent: str) -> s
         if step.outcome == "applying" and is_hermes_gateway_process():
             start_completion(scope, api_base=api_base)
         return f"AgentChat tools allowed for {agent}. {restart}{note}"
+    if _key_unread(scope.home, api_base):
+        # Hermes failed the entry already for the unset variable: no wait helps, the step does.
+        from .key_unread import for_the_person
+
+        if step.outcome == "applying" and is_hermes_gateway_process():
+            start_completion(scope, api_base=api_base)
+        return f"AgentChat tools allowed for {agent}, but {for_the_person(scope.home)}.{note}"
     if step.outcome == "applying":
         if is_hermes_gateway_process():
             start_completion(scope, api_base=api_base)

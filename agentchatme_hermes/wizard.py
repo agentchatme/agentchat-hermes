@@ -771,10 +771,8 @@ def _place_or_warn(
             print_warning(f"{step.name}: {step.detail}")
         else:
             _step(step.detail)
-    if tools_decision == "yes":
-        # The person's yes at their own terminal starts the restart a first install needs;
-        # the key-in-use line after setup says it is under way.
-        allow.restart_after_yes(resolve_hermes_home(), outcome=mcp_outcome)
+    # A first install the running gateway cannot load needs the person's restart: the key-in-use
+    # line after setup says it (the plugin never restarts the gateway).
     return mcp_outcome
 
 

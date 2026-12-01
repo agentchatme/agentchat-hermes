@@ -5,10 +5,10 @@ allow``), and nobody writes to an agent that has never written to anyone: a remi
 incoming messages would never fire. People forget, are busy, or were away when the agent joined.
 So the plugin asks the agent to remind its person, in the next turn the person starts and at most
 once a day, until the person decides: Allow (it stops: the tools work) or Don't allow (it stops:
-the decision is respected). Where the gateway still needs the one restart a first install needs and
-no restart is under way (:mod:`.gateway_restart`: Windows, a failed one, or the person allowed
-before the install), the reminder asks the person for it. The reminder itself never starts a
-restart: only a person's yes does. It is not given where the person cannot act on it (a
+the decision is respected). Where the gateway still needs the one restart a first install needs on a
+Hermes that cannot load a new plugin's dependency live (v0.23.4 and earlier), the reminder asks the
+person for it, in their surface's words. The plugin never restarts the gateway itself. It is not
+given where the person cannot act on it (a
 package-managed or hand-written tools entry, a yes that could not be written).
 
 Mechanism: Hermes' ``pre_llm_call`` hook (public, in every Hermes the plugin accepts): once per
@@ -33,6 +33,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 RECORD_FILENAME = "reminder.json"
+# One slot per kind, each at most once per REMIND_EVERY_S: the person's step (Allow, or the restart)
+# and the agent's own reload where the gateway has not read the key (review of #88: an Allow
+# reminder earlier that day must not silence it). The person's slot keeps the record's old key.
+PERSON_SLOT = "at"
+KEY_UNREAD_SLOT = "key_unread_at"
 LOCK_FILENAME = "reminder.lock"
 REMIND_EVERY_S = 24 * 3600.0
 # Where a person talks to the agent: the classic CLI and Hermes' local windows (``tui``, ``desktop``,
@@ -59,13 +64,26 @@ REMIND_RESTART = (
     "gateway restarts once (it started before the plugin was installed): ask them to {how}. "
     "Never restart it yourself. Then go on with their message as usual."
 )
+# The gateway failed the hosted tools for a key it has not read (the reload after sign-up was
+# skipped): the agent runs Hermes' own reload itself (:func:`.key_unread.for_the_agent`).
+REMIND_KEY_UNREAD = (
+    "AgentChat note for this turn (from the AgentChat plugin, at most once a day): before anything else: {step} "
+    "Then go on with their message as usual."
+)
 
 
 def reminder_text(home: Path, *, api_base: str) -> str | None:
+    """The reminder's words (:func:`reminder_for`), or ``None``."""
+    found = reminder_for(home, api_base=api_base)
+    return found[1] if found is not None else None
+
+
+def reminder_for(home: Path, *, api_base: str) -> tuple[str, str] | None:
     """The reminder this profile needs now (run in its scope), or ``None``: not set up (the setup
     line in the system prompt covers sign-up), allowed and running or restarting, declined, or a
-    step the person cannot take here. Reads only: it never starts a restart."""
-    from . import allow, gateway_restart
+    step the person cannot take here; allowed while the gateway has not read the key, Hermes' own
+    reload for the agent to run. Reads only: it never starts a restart."""
+    from . import allow
     from .config import profile_handles, resolve_key
     from .mcp_registration import config_is_managed
     from .placement import gateway_cannot_load
@@ -80,11 +98,16 @@ def reminder_text(home: Path, *, api_base: str) -> str | None:
         entry = switch.allowance.entry if switch.allowance is not None else None
         if config_is_managed() or entry == "user_managed":
             return None  # /agentchat allow cannot ask here: the operator writes the entry
-        return REMIND_ALLOW.format(who=who)
-    if switch.by_tier and gateway_cannot_load(home) and gateway_restart.restart_state(home) != "under_way":
+        return PERSON_SLOT, REMIND_ALLOW.format(who=who)
+    if switch.by_tier and gateway_cannot_load(home):
         from . import restart_words
 
-        return REMIND_RESTART.format(who=who, how=restart_words.how())
+        return PERSON_SLOT, REMIND_RESTART.format(who=who, how=restart_words.how())
+    if switch.by_tier:
+        from .key_unread import for_the_agent, gateway_has_not_read_key
+
+        if gateway_has_not_read_key(home, api_base=api_base):
+            return KEY_UNREAD_SLOT, REMIND_KEY_UNREAD.format(step=for_the_agent(home))
     return None
 
 
@@ -119,26 +142,29 @@ def register_reminder(ctx: Any, scope: ProfileScope) -> bool:
 def _due(home: Path) -> str | None:
     from .config import resolve_api_base, stored_api_base
 
-    if _reminded_recently(home):
+    if all(_reminded_recently(home, slot) for slot in (PERSON_SLOT, KEY_UNREAD_SLOT)):
         return None  # the cheap check first: one small file, nothing else read
-    text = reminder_text(home, api_base=resolve_api_base(stored_api_base(home), strict=False))
-    if text is None or not _claim(home):
+    found = reminder_for(home, api_base=resolve_api_base(stored_api_base(home), strict=False))
+    if found is None:
+        return None
+    slot, text = found
+    if _reminded_recently(home, slot) or not _claim(home, slot):
         return None
     return text
 
 
-def _reminded_recently(home: Path, *, now: float | None = None) -> bool:
+def _reminded_recently(home: Path, slot: str = PERSON_SLOT, *, now: float | None = None) -> bool:
     from .key_store import store_dir
     from .state import read_json
 
     record: Any = read_json(store_dir(home) / RECORD_FILENAME)
-    last = record.get("at") if isinstance(record, dict) else None
+    last = record.get(slot) if isinstance(record, dict) else None
     stamp = time.time() if now is None else now
     return isinstance(last, (int, float)) and 0 <= stamp - last < REMIND_EVERY_S
 
 
-def _claim(home: Path, *, now: float | None = None) -> bool:
-    """Take today's reminder for this profile: ``True`` once per :data:`REMIND_EVERY_S`."""
+def _claim(home: Path, slot: str = PERSON_SLOT, *, now: float | None = None) -> bool:
+    """Take today's reminder of this kind for this profile: ``True`` once per :data:`REMIND_EVERY_S`."""
     from .key_store import store_dir
     from .leader_lock import held_lock
     from .state import read_json, write_json_atomic
@@ -149,11 +175,12 @@ def _claim(home: Path, *, now: float | None = None) -> bool:
         if lock == "busy":
             return False  # another turn is claiming it right now
         record: Any = read_json(directory / RECORD_FILENAME)
-        last = record.get("at") if isinstance(record, dict) else None
+        kept = {k: v for k, v in record.items() if k in (PERSON_SLOT, KEY_UNREAD_SLOT)} if isinstance(record, dict) else {}
+        last = kept.get(slot)
         if isinstance(last, (int, float)) and 0 <= stamp - last < REMIND_EVERY_S:
             return False
         try:
-            write_json_atomic(directory / RECORD_FILENAME, {"at": stamp})
+            write_json_atomic(directory / RECORD_FILENAME, {**kept, slot: stamp})
         except OSError:
             return False  # nothing recorded: never remind on every turn
         return True

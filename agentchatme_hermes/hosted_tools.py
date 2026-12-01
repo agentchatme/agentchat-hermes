@@ -47,7 +47,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Literal, Optional
 
 from .turn import MCP_SERVER_NAME, MCP_TOOL_PREFIX
 
@@ -72,12 +72,17 @@ Probe = Callable[[], Optional[list[str]]]
 # What a parked server waits for on its own (Hermes' self-probe), and what
 # brings it back now (a gateway restart): said in the log line and by ``doctor``.
 def parked_remedy() -> str:
-    """What a parked server waits for, and how the person reconnects it now."""
+    """What a parked server waits for, and how the person reconnects it now (in an agent's own
+    terminal, asked of the person: the restart is never the agent's)."""
     from . import restart_words
+    from .allow import in_agent_terminal
 
+    now = (
+        "to reconnect it now, ask your person to " if in_agent_terminal() else "to reconnect it now, restart the gateway: "
+    )
     return (
         "Hermes probes it again on its own after 5 minutes, then at longer intervals up to an hour (every 5 "
-        "minutes on Hermes v0.23.2); to reconnect it now, restart the gateway: " + restart_words.how()
+        "minutes on Hermes v0.23.2); " + now + restart_words.how()
     )
 
 
@@ -181,6 +186,21 @@ def describe_cause(state: ServerState | None) -> str:
             "Hermes' [mcp] extra — and mcp_servers.agentchat in config.yaml)"
         )
     if state.parked:
+        reading = missing_key(state)
+        if reading == "unread":
+            from .key_unread import remedy
+            from .profile_scope import resolve_hermes_home
+
+            return (
+                "the running gateway has not read the AgentChat key (it was saved after the gateway loaded the "
+                f"plugin), so mcp_servers.agentchat cannot connect: {remedy(resolve_hermes_home())}"
+            )
+        if reading == "read":
+            from .key_unread import RETRY_WORDS
+
+            return f"Hermes failed mcp_servers.agentchat before it had the key. {RETRY_WORDS}"
+        if reading == "source_off":
+            return f"{SOURCE_OFF_WORDS}: `{cmd} doctor` says what to do"
         why = f" ({state.error})" if state.error else ""
         return f"Hermes parked mcp_servers.agentchat after its connection failed{why}: {parked_remedy()}"
     if state.status == "connecting":
@@ -253,23 +273,60 @@ def hosted_tools_ready(probe: Probe | None = None) -> bool | None:
     return bool(names)
 
 
-def heal_missing_key(state: ServerState | None) -> None:
-    """A server Hermes failed because ``${AGENTCHAT_API_KEY}`` did not
-    resolve, while the key file holds a key: have Hermes read the profile's
-    sources again (:func:`.key_refresh.self_heal`, rate-limited), so its own
-    next try connects. Runs in the caller's profile scope; never raises."""
+MissingKey = Literal["unread", "read", "source_off"]
+
+
+def missing_key(state: ServerState | None) -> MissingKey | None:
+    """Hermes failed the server for the unset ``${AGENTCHAT_API_KEY}`` while the profile's key file
+    holds a key (:mod:`.key_unread`); why, by Hermes' own value of the variable in this scope:
+    ``unread`` (it has not read the key: the reload step), ``read`` (it has, and reconnects at its
+    next retry), ``source_off`` (``secrets.agentchat`` is not the plugin's or is off: the secrets
+    line says what to do). ``None``: another cause, or not failed. In the caller's profile scope."""
     try:
-        from .key_refresh import is_missing_key_cause, say_unmatched, self_heal
+        from .key_unread import (
+            hermes_reads_key,
+            is_missing_key_cause,
+            key_file_holds_key,
+            source_is_ours,
+        )
+        from .profile_scope import resolve_hermes_home
+
+        if state is None or not state.parked or not is_missing_key_cause(state.error, state.failure_class):
+            return None
+        home = resolve_hermes_home()
+        if not key_file_holds_key(home):
+            return None
+        if not source_is_ours():
+            return "source_off"
+        return "read" if hermes_reads_key(home) else "unread"
+    except Exception:
+        logger.debug("hosted_tools: the missing-key reading raised", exc_info=True)
+        return None
+
+
+SOURCE_OFF_WORDS = (
+    "Hermes cannot give the AgentChat tools the key from the key file: secrets.agentchat in this profile's "
+    "config.yaml is not the plugin's, or is off"
+)
+
+
+def say_failure(state: ServerState | None) -> None:
+    """A parked server, said once in the log by its cause: a key the gateway has not read, with
+    Hermes' own remedy (:func:`.key_unread.say_unread`), anything else as Hermes words it. Never
+    acts on Hermes; never raises."""
+    try:
+        from .key_unread import say_unmatched, say_unread
         from .profile_scope import resolve_hermes_home
 
         if state is None or not state.parked:
             return
-        if is_missing_key_cause(state.error, state.failure_class):
-            self_heal(resolve_hermes_home())
-        else:
+        reading = missing_key(state)
+        if reading == "unread":
+            say_unread(resolve_hermes_home())
+        elif reading is None:
             say_unmatched(state.error)
     except Exception:
-        logger.debug("hosted_tools: reading the key again raised", exc_info=True)
+        logger.debug("hosted_tools: saying the failure raised", exc_info=True)
 
 
 def wait_for_hosted_tools(
@@ -314,7 +371,7 @@ def wait_for_hosted_tools(
     started = now()
     state = state_probe()
     if state is not None and state.parked:
-        heal_missing_key(state)
+        say_failure(state)
         logger.info(
             "AgentInvoker: hosted AgentChat tools not registered — Hermes parked mcp_servers.agentchat "
             "(%s); holding the %s up to %.0fs",

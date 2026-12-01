@@ -134,9 +134,7 @@ def _live_texts_on(home: Path) -> str:
     named profile (without ``-p`` it would set the default profile's)."""
     from .profile_scope import profile_label
 
-    label = profile_label(home)
-    flag = "" if label == "default" else f"-p {label} "
-    return f"hermes {flag}config set plugins.entries.agentchat.settings.live_texts true"
+    return f"hermes -p {profile_label(home)} config set plugins.entries.agentchat.settings.live_texts true"
 
 
 _EXIT_OK = 0
@@ -335,9 +333,11 @@ def _wizard_without_a_person() -> int:
     _printline(NO_WIZARD_HERE)
     _printline(f"  1. {signup_steps.start_line('register', cmd)}  (sends a code to that email)")
     _printline(f"  2. {cmd} register --code <code>")
+    _printline(signup_steps.HANDLE_ADVICE)
     _printline(
-        f"Then the person allows the AgentChat tools once by sending /agentchat allow in a chat with "
-        f"the agent: ask them, then end your turn (their message reaches you only after it ends). "
+        "Then run the command the sign-up prints last, if any; the person allows the AgentChat tools once by "
+        "sending /agentchat allow in a chat with the agent: ask them, then end your turn (their message reaches "
+        "you only after it ends). "
         f"Already have an account: {cmd} login --api-key-file <file with the key>, without "
         "opening the file; lost its key: "
         f"{signup_steps.start_line('recover', cmd)}, then {cmd} recover --code <code>."
@@ -418,7 +418,6 @@ def _dispatch_login(args: argparse.Namespace) -> int:
     steps = _install_placement(checked.handle, api_base=api_base, api_key=api_key, tools_decision=tools.decision)
     _printline(f"Saved AgentChat key for @{checked.handle}.")
     _print_tools_line(tools, steps)
-    _restart_for_yes(tools, steps)
     _printline(credentials.key_in_use_line(before, api_key, serving=serving, runs=runs))
     return _EXIT_OK
 
@@ -577,21 +576,8 @@ def _save_and_place(*, api_key: str, handle: str, api_base: str, on_saved: Calla
         return _EXIT_API_ERR
     steps = _install_placement(handle, api_base=api_base, api_key=api_key, tools_decision=tools.decision)
     _print_tools_line(tools, steps)
-    _restart_for_yes(tools, steps)
     on_saved(handle=handle, api_key=api_key, before=before, serving=serving, runs=runs)
     return _EXIT_OK
-
-
-def _restart_for_yes(tools: allow.SetupDecision, steps: list[PlacementStep]) -> None:
-    """A person's yes at their own terminal (only a person is asked: never in an agent's
-    terminal) starts the restart a first install needs (:func:`.allow.restart_after_yes`); the
-    key-in-use line that follows says it is under way."""
-    if tools.decision != "yes":
-        return
-    from .profile_scope import resolve_hermes_home
-
-    outcome = next((step.outcome for step in steps if step.name == "mcp"), None)
-    allow.restart_after_yes(resolve_hermes_home(), outcome=outcome)
 
 
 # ─── sign-up one step per command (an agent's terminal; no terminal) ──────
@@ -610,8 +596,9 @@ def _start_register_step(given: dict[str, Any]) -> int:
         return _exit_with(f"{held} Nothing was sent.")
     missing = [f"--{name}" for name in ("email", "handle") if not given.get(name)]
     if missing:
+        advice = f" {signup_steps.HANDLE_ADVICE}" if "--handle" in missing else ""
         return _exit_usage(
-            f"Missing {' and '.join(missing)}. Sign-up here runs one step per command: "
+            f"Missing {' and '.join(missing)}.{advice} Sign-up here runs one step per command: "
             f"{signup_steps.start_line('register', cmd)} sends the code, then "
             f"{cmd} register --code <code> finishes. Already have an account? Don't sign up again: "
             f"{cmd} login --api-key-file <file with the key>, without opening the file."
@@ -1058,24 +1045,25 @@ def _dispatch_doctor(args: argparse.Namespace) -> int:
         installed = None if catalog else git_install(loaded)
         clone = catalog or git_install_phrase(installed)
         listed = ", ".join(str(path) for path in directory_copies)
-        removals = " and ".join(f"`hermes plugins remove {path.name}`" for path in directory_copies)
+        hermes = f"hermes -p {profile_label(hermes_home)}"  # named: a sticky active profile is ignored
+        removals = " and ".join(f"`{hermes} plugins remove {path.name}`" for path in directory_copies)
         if pip_version is not None:
             warn(
                 f"{len(directory_copies) + 1} agentchat plugins in this profile: the directory "
                 f"plugin{'s' if len(directory_copies) > 1 else ''} at {listed} ({clone}) and "
                 f"agentchatme-hermes {pip_version} from pip. Hermes loads {loaded} and drops the "
                 "same-named pip entry point, so the pip package never runs and installing a newer "
-                f"one changes nothing. To keep pip: {removals}, then `hermes plugins enable "
+                f"one changes nothing. To keep pip: {removals}, then `{hermes} plugins enable "
                 "agentchat` (removing a plugin also takes it off plugins.enabled, and the pip copy "
-                "has the same name), then `hermes gateway restart`"
+                "has the same name), then `hermes -p default gateway restart`"
             )
         elif len(directory_copies) > 1:
             warn(
                 f"{len(directory_copies)} agentchat directory plugins in this profile: {listed}. "
                 f"Hermes loads {loaded}; the others are dead copies (a backup under plugins/ "
                 "shadows the real plugin by name). Remove the ones you do not want with "
-                "`hermes plugins remove <directory>`, then `hermes plugins enable agentchat` and "
-                "`hermes gateway restart`"
+                f"`{hermes} plugins remove <directory>`, then `{hermes} plugins enable agentchat` and "
+                "`hermes -p default gateway restart`"
             )
         else:
             ok(f"installed as a directory plugin at {loaded} ({clone})")
@@ -1476,23 +1464,10 @@ def _dispatch_doctor(args: argparse.Namespace) -> int:
             # The gateway runs; AgentChat's runtime in it does not hold this
             # account's socket (it retries while AgentChat cannot be reached,
             # or its start failed: the gateway log says which).
-            from . import gateway_restart
             from .placement import gateway_cannot_load
 
             if gateway_cannot_load(hermes_home):
-                restarting = gateway_restart.restart_state(hermes_home)
-                if restarting == "under_way":
-                    warn(
-                        "the gateway is restarting to load the plugin (the person's Allow started it; it waits "
-                        f"until no work is in flight): {gateway_restart.log_path(hermes_home)} says each step"
-                    )
-                elif restarting == "failed":
-                    fail(
-                        f"{credentials.load_restart_line()} The automatic restart did not finish: "
-                        f"{gateway_restart.restart_detail(hermes_home) or 'see ' + str(gateway_restart.log_path(hermes_home))}"
-                    )
-                else:
-                    fail(credentials.load_restart_line())
+                fail(credentials.load_restart_line())
             else:
                 warn(
                     f"WS leader lock not held ({lock_path}) — the gateway runs, but AgentChat's runtime in it "
@@ -1529,7 +1504,7 @@ _WORKER_BAD_CYCLES = 3
 # What to do about a cycle that did not get through, by its outcome.
 _CYCLE_REMEDIES = {
     "tools_unavailable": (
-        "; the hosted tools line below says why; a gateway restart reconnects them"
+        "; the hosted tools line below says why and what brings them back"
     ),
 }
 
@@ -1632,6 +1607,7 @@ def _describe_hosted_tools(worker: Any, *, now: float) -> tuple[str, str] | None
     as Hermes reads it there (the health record's ``worker.hosted_tools``,
     written by the gateway every minute). ``None`` when the record has none
     (an older plugin, or a Hermes whose MCP state is not readable)."""
+    from . import key_unread
     from .hosted_tools import ServerState, describe_cause, parked_remedy
 
     section = worker.get("hosted_tools") if isinstance(worker, dict) else None
@@ -1650,6 +1626,24 @@ def _describe_hosted_tools(worker: Any, *, now: float) -> tuple[str, str] | None
         return "warn", f"The running gateway is still connecting the hosted tools{age}"
     if status == "configured":
         return "warn", f"The running gateway has not connected the hosted tools yet{age}"
+    failure_class = section.get("failure_class") if isinstance(section.get("failure_class"), str) else None
+    if status == "failed" and key_unread.is_missing_key_cause(error, failure_class):
+        from .hosted_tools import SOURCE_OFF_WORDS
+        from .profile_scope import resolve_hermes_home
+
+        home = resolve_hermes_home()
+        key_read = section.get("key_read")
+        if key_unread.key_file_holds_key(home):
+            head = "The running gateway has no hosted AgentChat tools"
+            if not key_unread.source_is_ours():
+                return "fail", f"{head}: {SOURCE_OFF_WORDS} (the secrets.agentchat line above says what to do)"
+            if key_read is True:
+                return "warn", f"{head} yet: it failed them before it had the key. {key_unread.RETRY_WORDS}{age}"
+            remedy = key_unread.remedy(home)
+            return "fail", (
+                f"{head}: it has not read the AgentChat key (it was saved after the gateway loaded the plugin), "
+                f"so the agent is woken but cannot answer. {remedy[0].upper()}{remedy[1:]}"
+            )
     if status == "failed":
         why = f" ({error})" if error else ""
         remedy = parked_remedy()
@@ -1898,9 +1892,10 @@ def _doctor_secrets_checks(
         conflict = credentials.tools_key_conflict(resolution.store.path.parent.parent, resolution.api_key)
         if conflict is not None:
             fail(conflict)
-    stripped = _hermes_strips_key_from_commands()
+    stripped = _hermes_strips_key_from_commands(state == "ours")
     if stripped is True:
-        ok("Hermes strips AGENTCHAT_API_KEY from the commands the agent runs (checked)")
+        ok("Hermes keeps AGENTCHAT_API_KEY out of the commands the agent runs (configured: Hermes v0.23.2 or "
+           "later and secrets.agentchat names it as a credential)")
     elif stripped is False:
         warn(
             "this Hermes does not strip AGENTCHAT_API_KEY from the commands the agent runs: the key "
@@ -1909,23 +1904,42 @@ def _doctor_secrets_checks(
         )
 
 
-def _hermes_strips_key_from_commands() -> bool | None:
-    """Would Hermes drop ``AGENTCHAT_API_KEY`` from a command the agent runs, for this profile?
+def hermes_release() -> tuple[int, int, int] | None:
+    """Hermes' release from its public user-agent helper
+    (``hermes_cli.version_info.hermes_user_agent``: ``<product>/<base version>``); ``None``
+    when not readable."""
+    import re
 
-    Asks Hermes' own child-environment policy (``tools.environments.
-    local_env_policy._is_provider_env_blocklisted``: what its terminal,
-    background-process and snapshot paths consult). ``None`` when this Hermes
-    has no such policy to ask.
+    try:
+        from hermes_cli.version_info import hermes_user_agent
+    except Exception:
+        return None
+    try:
+        agent = str(hermes_user_agent())
+    except Exception:
+        return None
+    found = re.search(r"/v?(\d+)\.(\d+)\.(\d+)", agent)
+    if found is None:
+        return None
+    major, minor, patch = (int(part) for part in found.groups())
+    return major, minor, patch
+
+
+def _hermes_strips_key_from_commands(block_is_ours: bool) -> bool | None:
+    """Does Hermes keep ``AGENTCHAT_API_KEY`` out of a command the agent runs, for this profile?
+
+    From public facts only: Hermes v0.23.2 and later read any ``*_key_env`` field of a profile's
+    ``config.yaml`` as naming a credential and strip that variable from every child they spawn
+    (``tools/environments/local_env_policy.py``), and our ``secrets.agentchat`` block carries
+    ``api_key_env: AGENTCHAT_API_KEY``. ``True``: our block, on a Hermes that is v0.23.2 or later
+    or does not report its release (the plugin requires v0.23.2: ``requires_hermes``) —
+    configured, not probed; ``False``: this Hermes reports an older release; ``None``: the block
+    is not ours (the lines above say so).
     """
-    try:
-        from tools.environments.local_env_policy import _is_provider_env_blocklisted
-    except Exception:
+    if not block_is_ours:
         return None
-    try:
-        return bool(_is_provider_env_blocklisted(_ENV_API_KEY))
-    except Exception:
-        logger.debug("doctor: Hermes' env policy raised", exc_info=True)
-        return None
+    release = hermes_release()
+    return release is None or release >= (0, 23, 2)
 
 
 def _fix_key_file_access(
@@ -2213,8 +2227,8 @@ def _doctor_texts_checks(
     elif other:
         warn(
             "texts: live_texts is off, but the running gateway started with it on (or runs a release before "
-            "0.7.0), so it still uses the served manual and identity line — restart it (`hermes gateway "
-            "restart`) to use this release's"
+            f"0.7.0), so it still uses the served manual and identity line — restart it ({_restart_how()}) to use "
+            "this release's"
         )
     elif mode.problem is not None:
         pass  # said above
@@ -3291,7 +3305,7 @@ def _git_copies_line(hermes_home: Path) -> str | None:
 
     def steps(home: Path) -> str:
         label = profile_label(home)
-        flag = "" if label == "default" else f" -p {label}"
+        flag = f" -p {label}"  # named, default included: a sticky active profile is ignored
         return f"`hermes{flag} plugins remove agentchat`, then `hermes{flag} plugins enable agentchat`"
 
     return (
@@ -3419,7 +3433,7 @@ def _catalog_install_line(directory: Path, hermes_home: Path) -> str | None:
         return None
     sha = sha.lower() if isinstance(sha, str) else ""
     label = profile_label(hermes_home)
-    flag = "" if label == "default" else f" -p {label}"
+    flag = f" -p {label}"  # named, default included: a sticky active profile is ignored
     return (
         "from the Hermes plugin catalog"
         + (f" at {sha[:8]}" if _COMMIT_SHA.fullmatch(sha) else "")

@@ -187,8 +187,9 @@ def register(ctx: Any) -> None:
     except Exception:
         logger.error("agentchat plugin: the setup section could not be registered", exc_info=True)
 
-    # Once a day, in a turn the person started, the reminder of a step only the person can take
-    # (Allow; or the restart where the plugin could not start it): see reminder.py.
+    # Once a day, in a turn the person started, the reminder of a step setup still needs (the
+    # person's Allow or restart; the agent's own reload where the gateway has not read the key):
+    # see reminder.py.
     try:
         from .reminder import register_reminder
 
@@ -345,9 +346,6 @@ class ActivationWatcher:
         # The last refusal logged, so a watcher re-checking every 30 s says it once.
         self._refusal: str | None = None
         self._scope_problem: str | None = None
-        # Set once register() returned: a start from here on came after Hermes
-        # read the profile's secret sources (at plugin discovery).
-        self._late = False
         # Set once the first attempt (on the activation thread) has an outcome.
         self.first_attempt_done = threading.Event()
         self._start_lock = threading.Lock()
@@ -474,10 +472,6 @@ class ActivationWatcher:
             return "closed"
 
         self._failures = 0
-        if self._gateway_mode and self._late:
-            # Before the placements: the tools' entry written next is connected
-            # with the key Hermes reads now, not after its connect cooldown.
-            self._key_arrived_late()
 
         # Placement reconciliation. Wizard users (`hermes agentchat
         # register/login`) already got everything placed at that step; this
@@ -640,7 +634,6 @@ class ActivationWatcher:
             except Exception:
                 logger.debug("agentchat plugin: the gateway's placements after promotion raised", exc_info=True)
         self._failures = 0
-        self._late = True
         if self.attempt() not in ("active", "closed"):
             self.start()
         return True
@@ -713,27 +706,12 @@ class ActivationWatcher:
             if first:
                 first = False
                 self._say_outcome(outcome)
-                # Attempts from here on come after Hermes read the profile's sources.
-                self._late = True
                 self.first_attempt_done.set()
             if outcome in ("active", "closed", "superseded"):
                 return
             if not self._gateway_mode:
                 return  # a CLI process tries once; a promotion to the gateway starts the loop again
             delay = self.next_delay()
-
-    def _key_arrived_late(self) -> None:
-        """The runtime started after ``register()``: the key was saved after
-        Hermes read this profile's secret sources (at plugin discovery), and
-        Hermes reads them once per process. Have it read them again, so the
-        hosted tools' header resolves when their entry is written
-        (:mod:`.key_refresh`). In the profile's scope; never raises."""
-        try:
-            from .key_refresh import refresh_key_for_hosted_tools
-
-            refresh_key_for_hosted_tools(self._hermes_home, why="the key was saved after the gateway started")
-        except Exception:
-            logger.debug("agentchat plugin: reading the key again after a late start raised", exc_info=True)
 
 
 def watch_role(watcher: ActivationWatcher) -> threading.Thread:

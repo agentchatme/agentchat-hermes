@@ -98,7 +98,7 @@ class TestRegisterInTheGateway:
         with caplog.at_level(logging.ERROR, logger="agentchatme_hermes"):
             self._register(monkeypatch, kit=False)
         assert (store_dir(profile_home()) / placement.GATEWAY_CANNOT_LOAD_FILENAME).exists()
-        assert any("hermes gateway restart" in r.getMessage() for r in caplog.records)
+        assert any("hermes -p default gateway restart" in r.getMessage() for r in caplog.records)
 
     def test_a_gateway_with_the_sdk_clears_an_earlier_record(self, monkeypatch: pytest.MonkeyPatch) -> None:
         path = _record()
@@ -112,21 +112,16 @@ class TestWhatIsSaid:
         monkeypatch.delenv("HERMES_SESSION_ID", raising=False)
         line = credentials.key_in_use_line(None, "ac_x", serving=False, runs=True, home=profile_home())
         assert line == credentials.load_restart_line()
-        assert "Restart gateway" in line and "hermes gateway restart" in line
+        assert "Restart gateway" in line and "hermes -p default gateway restart" in line
 
-    @pytest.mark.parametrize("supported", [True, False])
-    def test_in_an_agents_terminal_the_persons_allow_restarts_it_where_it_can(
-        self, monkeypatch: pytest.MonkeyPatch, supported: bool
-    ) -> None:
-        from agentchatme_hermes import gateway_restart
-
+    def test_in_an_agents_terminal_the_restart_is_always_the_persons(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Nous review (0.9.4): the plugin never signals or restarts the gateway; the person does."""
         monkeypatch.setattr(placement, "gateway_cannot_load", lambda home: True)
         monkeypatch.setattr(allow, "read_switch", lambda home, *, api_base: allow.Switch("not_allowed_yet"))
-        monkeypatch.setattr(gateway_restart, "supported", lambda: supported)
         monkeypatch.setenv("HERMES_SESSION_ID", "s")
         line = credentials.key_in_use_line(None, "ac_x", serving=False, runs=True, home=profile_home())
-        assert line == (credentials.LOAD_ON_ALLOW_LINE_AGENT if supported else credentials.load_restart_line_agent())
-        assert ("Never restart it yourself" if supported else "the person's, not yours") in line
+        assert line == credentials.load_restart_line_agent()
+        assert "the person's, not yours" in line and "Restart gateway" in line
 
     def test_in_an_agents_terminal_allowed_already_the_restart_is_the_persons(
         self, monkeypatch: pytest.MonkeyPatch
@@ -139,32 +134,17 @@ class TestWhatIsSaid:
         line = credentials.key_in_use_line(None, "ac_x", serving=False, runs=True, home=profile_home())
         assert line == credentials.load_restart_line_agent()
 
-    def test_a_restart_under_way_is_said(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from agentchatme_hermes import gateway_restart
-
-        monkeypatch.setattr(placement, "gateway_cannot_load", lambda home: True)
-        monkeypatch.setattr(gateway_restart, "restart_state", lambda home: "under_way")
-        monkeypatch.delenv("HERMES_SESSION_ID", raising=False)
-        line = credentials.key_in_use_line(None, "ac_x", serving=False, runs=True, home=profile_home())
-        assert line == credentials.LOAD_RESTARTING_LINE
-
     def test_the_line_never_starts_a_restart(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from agentchatme_hermes import gateway_restart
-
         monkeypatch.setattr(placement, "gateway_cannot_load", lambda home: True)
         monkeypatch.setattr(allow, "read_switch", lambda home, *, api_base: MagicMock(by_tier=True))
-        monkeypatch.setattr(gateway_restart, "restart_state", lambda home: None)
-        monkeypatch.setattr(gateway_restart, "request_load_restart", lambda home: pytest.fail("a line restarted it"))
         monkeypatch.delenv("HERMES_SESSION_ID", raising=False)
         line = credentials.key_in_use_line(None, "ac_x", serving=False, runs=True, home=profile_home())
         assert line == credentials.load_restart_line()
 
     @pytest.mark.parametrize("outcome", ["changed", "allowed", "applying"])
-    @pytest.mark.parametrize("started", [True, False])
-    def test_allow_starts_the_restart_and_says_so_instead_of_how_the_tools_connect(
-        self, monkeypatch: pytest.MonkeyPatch, outcome: str, started: bool
+    def test_allow_says_the_persons_restart_instead_of_how_the_tools_connect(
+        self, monkeypatch: pytest.MonkeyPatch, outcome: str
     ) -> None:
-        from agentchatme_hermes import gateway_restart
         from agentchatme_hermes.profile_scope import ProfileScope
 
         step = MagicMock(failed=False, outcome=outcome)
@@ -172,22 +152,18 @@ class TestWhatIsSaid:
         monkeypatch.setattr(allow, "read_switch", lambda home, *, api_base: allow.Switch("not_allowed_yet"))
         monkeypatch.setattr(allow, "start_completion", lambda scope, *, api_base: None)
         monkeypatch.setattr(placement, "gateway_cannot_load", lambda home: True)
-        monkeypatch.setattr(gateway_restart, "request_load_restart", lambda home: started)
         scope = ProfileScope.capture(profile_home())
         reply = allow._write_answer("yes", scope=scope, agent="@a")
-        line = credentials.LOAD_RESTARTING_LINE if started else credentials.load_restart_line()
-        assert reply == f"AgentChat tools allowed for @a. {line}"
+        assert reply == f"AgentChat tools allowed for @a. {credentials.load_restart_line()}"
         assert "within about a minute" not in reply
 
     def test_no_restart_needed_leaves_the_reply_as_it_was(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from agentchatme_hermes import gateway_restart
         from agentchatme_hermes.profile_scope import ProfileScope
 
         step = MagicMock(failed=False, outcome="changed")
         monkeypatch.setattr(placement, "place_mcp", lambda api_base, *, decision: step)
         monkeypatch.setattr(allow, "read_switch", lambda home, *, api_base: allow.Switch("not_allowed_yet"))
         monkeypatch.setattr(placement, "gateway_cannot_load", lambda home: False)
-        monkeypatch.setattr(gateway_restart, "request_load_restart", lambda home: pytest.fail("restarted for nothing"))
         scope = ProfileScope.capture(profile_home())
         assert "within about a minute" in allow._write_answer("yes", scope=scope, agent="@a")
 
@@ -200,20 +176,10 @@ class TestWhatIsSaid:
         scope = ProfileScope.capture(profile_home())
         assert allow._write_answer("no", scope=scope, agent="@a") == allow.NOT_ALLOWED_LINE.format(who="@a")
 
-    def test_the_setup_line_asks_for_no_restart_the_allow_will_start(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from agentchatme_hermes import gateway_restart
-
+    def test_the_setup_line_asks_the_person_for_the_restart(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The sign-up steps by pointer (``hermes -p default agentchat`` prints them), so the restart fits."""
         monkeypatch.setattr(placement, "gateway_cannot_load", lambda home: True)
-        monkeypatch.setattr(gateway_restart, "supported", lambda: True)  # POSIX; Windows: the test below
         text = setup_prompt.section_text(profile_home(), api_base="https://api.agentchat.me")
-        assert text == setup_prompt.NOT_SET_UP.format(cmd="hermes agentchat")
-
-    def test_where_the_plugin_cannot_restart_the_setup_line_asks_for_it(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from agentchatme_hermes import gateway_restart
-
-        monkeypatch.setattr(placement, "gateway_cannot_load", lambda home: True)
-        monkeypatch.setattr(gateway_restart, "supported", lambda: False)
-        text = setup_prompt.section_text(profile_home(), api_base="https://api.agentchat.me")
-        assert text.startswith(setup_prompt.NOT_SET_UP.format(cmd="hermes agentchat"))
+        assert text.startswith(setup_prompt.NOT_SET_UP_BRIEF.format(cmd="hermes -p default agentchat"))
         assert text.endswith(setup_prompt.RESTART_TO_LOAD.format(how=restart_words.how()))
         assert len(text) <= setup_prompt.MAX_CHARS

@@ -151,7 +151,7 @@ class TestWait:
         assert sum(clock.sleeps) == pytest.approx(2.0)
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == 1 and "not started" in warnings[0].getMessage()
-        assert "hermes agentchat doctor" in warnings[0].getMessage()
+        assert "hermes -p default agentchat doctor" in warnings[0].getMessage()
 
     def test_stopped_ends_the_hold(self, caplog: pytest.LogCaptureFixture) -> None:
         import threading
@@ -291,23 +291,27 @@ class TestParked:
             ("All connection attempts failed; [Errno 111] Connect call failed ('66.241.125.41', 443)", False),
         ],
     )
-    def test_a_server_failed_for_the_unset_key_has_hermes_read_the_key_again(
+    def test_a_server_failed_for_the_unset_key_is_said_with_hermes_remedy(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: str, heals: bool
     ) -> None:
         """Desktop, Nov 29: Hermes failed the server because the variable did
-        not resolve while the key file held the key. The held turn has Hermes
-        read the key file again (rate-limited) and Hermes' own next try
-        connects; any other cause is left to Hermes."""
-        from agentchatme_hermes import key_refresh, profile_scope
+        not resolve while the key file held the key. The held turn says so
+        once, with Hermes' own reload (the plugin never re-reads Hermes'
+        sources: Nous review of 0.9.3); any other cause is said as Hermes
+        words it."""
+        from agentchatme_hermes import key_unread, profile_scope
 
         hermes = _ParkedHermes(monkeypatch)
         hermes.error = error
-        healed: list[Path] = []
-        monkeypatch.setattr(key_refresh, "self_heal", lambda home: healed.append(home) or "refreshed")
+        said: list[Path] = []
+        monkeypatch.setattr(key_unread, "say_unread", said.append)
+        monkeypatch.setattr(key_unread, "key_file_holds_key", lambda home: True)
+        monkeypatch.setattr(key_unread, "source_is_ours", lambda: True)
+        monkeypatch.setattr(key_unread, "hermes_reads_key", lambda home: False)
         monkeypatch.setattr(profile_scope, "resolve_hermes_home", lambda: tmp_path)
         clock = _Clock()
         assert hosted_tools.wait_for_hosted_tools(timeout_s=1.0, poll_s=0.5, sleep=clock.sleep, now=clock.now) is False
-        assert healed == ([tmp_path] if heals else [])
+        assert said == ([tmp_path] if heals else [])
 
     def test_the_plugin_has_no_reconnect_request(self) -> None:
         assert not hasattr(hosted_tools, "request_reconnect")
@@ -315,7 +319,7 @@ class TestParked:
 
     def test_missing_entry_and_other_states_name_their_cause(self) -> None:
         S = hosted_tools.ServerState
-        assert "not allowed yet — /agentchat allow in a chat with the agent, or `hermes agentchat allow`, adds it" in hosted_tools.describe_cause(S("missing"))
+        assert "not allowed yet — /agentchat allow in a chat with the agent, or `hermes -p default agentchat allow`, adds it" in hosted_tools.describe_cause(S("missing"))
         assert "disabled" in hosted_tools.describe_cause(S("disabled"))
         assert "still connecting" in hosted_tools.describe_cause(S("connecting"))
         assert "mcp SDK" in hosted_tools.describe_cause(None)
@@ -350,7 +354,7 @@ class TestDoctorLines:
         assert "the agent is woken but cannot answer" in line
         assert "Hermes probes it again on its own after 5 minutes" in line
         assert line.endswith(hosted_tools.parked_remedy()[1:])
-        assert "or run `hermes gateway restart` in a terminal" in line and "/reload-mcp" not in line
+        assert "or run `hermes -p default gateway restart` in a terminal" in line and "/reload-mcp" not in line
 
     def test_a_record_from_an_older_release_still_reads(self) -> None:
         level, line = self._line({"status": "failed", "error": None, "reconnect": {"requests": 2, "asked_ago_s": 4.0}}) or ("", "")
@@ -379,9 +383,9 @@ class TestDoctorLines:
                  "at": "2026-11-22T14:52:08.624Z"}
         level, line = _describe_worker({"state": "idle", "loop": {"recent_cycles": [cycle]}}, now=1000.0) or ("", "")
         assert level == "warn" and "tools_unavailable" in line
-        assert "a gateway restart reconnects them" in line
+        assert "what brings them back" in line
         level, line = _describe_worker({"state": "idle", "loop": {"recent_cycles": [cycle] * 3}}, now=1000.0) or ("", "")
-        assert level == "fail" and "a gateway restart reconnects them" in line
+        assert level == "fail" and "what brings them back" in line
 
     @pytest.mark.parametrize("state", ["not_allowed_yet", "not_allowed", "applying", "disabled"])
     def test_a_run_paused_by_the_switch_is_said_not_alarmed_on(self, state: str) -> None:

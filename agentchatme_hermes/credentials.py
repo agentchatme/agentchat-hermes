@@ -93,6 +93,20 @@ NO_RESTART_LINE = (
     "A running gateway that serves this profile starts AgentChat for it by itself within about a minute: "
     "no restart needed."
 )
+
+
+def reload_line(home: Path) -> str:
+    """A first key saved while a gateway may run that held none: the runtime starts by itself, and
+    Hermes' own live load of the plugin reads the key for the hosted tools (:mod:`.key_unread`).
+    The one who reads it runs it (an agent in its terminal, or the person at theirs); it stops no
+    turn."""
+    from .key_unread import reload_steps
+
+    return (
+        "A running gateway that serves this profile starts AgentChat for it by itself within about a minute. "
+        f"So that it also reads the new key for the AgentChat tools, now {reload_steps(home)}: Hermes loads "
+        "the plugin again (no restart, no turn stops)."
+    )
 # The gateway that runs started before the plugin's dependency was installed
 # (a first install into a running gateway): Hermes through v0.23.4 never switches
 # a running process's dependency environment, so it runs AgentChat only after a restart
@@ -118,25 +132,6 @@ def load_restart_line_agent() -> str:
         f"{_LOAD_WHY}: it needs one restart, and that restart is the person's, not yours (it stops every turn the "
         f"gateway serves, this one too). Ask your person to {restart_how_for_agent()}."
     )
-
-
-# Where the plugin can start Hermes' graceful restart itself (:mod:`.gateway_restart`, POSIX): the
-# person's Allow starts it, so nobody runs a restart by hand.
-LOAD_RESTARTING_LINE = (
-    "The running gateway started before the AgentChat plugin was installed: it restarts by itself as soon as "
-    "it is idle (usually seconds; it lets running work finish) to load the plugin. This chat carries on, and "
-    "AgentChat starts with the gateway."
-)
-# A yes written over a connection the running gateway keeps until it restarts.
-RESTARTING_FOR_YES_LINE = (
-    "The running gateway keeps its earlier AgentChat connection until it restarts: it restarts by itself as soon "
-    "as it is idle (usually seconds; it lets running work finish). This chat carries on."
-)
-
-LOAD_ON_ALLOW_LINE_AGENT = (
-    f"{_LOAD_WHY}. Nothing to do for it: when your person sends /agentchat allow and taps Allow, the gateway "
-    "restarts by itself once it is idle (a few seconds; their chat carries on). Never restart it yourself."
-)
 
 
 def _restart_how(home: Path | None) -> str:
@@ -179,14 +174,15 @@ def key_in_use_line(
     gateway a logout left serving); ``before``: :func:`key_held` before the
     save. Such a gateway keeps the key it started with (the socket, and Hermes
     the hosted tools' key), so a different key needs its restart — the same
-    line logout says. With none, or the same key again, no restart: a running
-    gateway activates a profile's first key by itself (its activation
-    re-checks every 30 s) and connects the hosted tools with it — when one
-    runs: ``runs`` False (Hermes says no gateway serves the profile,
-    :func:`.placement.gateway_runs_for`) says the agent is reached once one
-    runs instead (``home``: the profile, for its command). In an agent's own
-    terminal (:func:`.allow.in_agent_terminal`) the restart is said to be the
-    person's, never the agent's."""
+    line logout says. The same key again: nothing to do. A key for a gateway
+    that held none starts AgentChat there by itself (its activation re-checks
+    every 30 s); Hermes reads it for the hosted tools when it loads the plugin
+    again, which Hermes' own ``plugins disable`` / ``enable`` do now
+    (:func:`reload_line`). ``runs`` False (Hermes says no gateway serves the
+    profile, :func:`.placement.gateway_runs_for`) says the agent is reached
+    once one runs instead (``home``: the profile, for its command). In an
+    agent's own terminal a restart is said to be the person's, never the
+    agent's."""
     from .allow import in_agent_terminal
     from .placement import gateway_cannot_load
 
@@ -194,28 +190,20 @@ def key_in_use_line(
     if gateway_cannot_load(where):
         return load_line(where, agent=in_agent_terminal())
     if not serving and runs is False:
-        return start_gateway_line(home if home is not None else profile_scope.resolve_hermes_home())
-    if not serving or before == api_key:
+        return start_gateway_line(where)
+    if before == api_key:
         return NO_RESTART_LINE
+    if not serving:
+        return reload_line(where)
     return restart_hint_agent(home) if in_agent_terminal() else restart_hint(home)
 
 
 def load_line(home: Path, *, agent: bool) -> str:
-    """The gateway cannot load the plugin until it restarts: what to say about it. Reads only: a
-    restart is started by a person's yes (:func:`.allow.restart_after_yes`), never here. Under
-    way: it restarts by itself. In an agent's terminal, not allowed yet: the person's Allow will
-    start it. Otherwise the restart is the person's."""
-    from . import allow, gateway_restart
-    from .config import resolve_api_base, stored_api_base
-
-    if gateway_restart.restart_state(home) == "under_way":
-        return LOAD_RESTARTING_LINE
-    allowed = allow.read_switch(home, api_base=resolve_api_base(stored_api_base(home), strict=False)).by_tier
-    if agent:
-        if not allowed and gateway_restart.supported():
-            return LOAD_ON_ALLOW_LINE_AGENT
-        return load_restart_line_agent()
-    return load_restart_line()
+    """The gateway cannot load the plugin until it restarts: what to say about it. The restart
+    is always the person's (the plugin never signals or restarts the gateway): said in their
+    surface's words, to the agent when this is an agent's terminal."""
+    del home
+    return load_restart_line_agent() if agent else load_restart_line()
 
 
 def key_bridge() -> tuple[bool, str]:

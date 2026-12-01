@@ -133,7 +133,7 @@ class TestTheQuestion:
 
 class TestDecide:
     def _decide(
-        self, tmp_path: Path, *, tty: bool = True, environ: Any = None, answer: Any = "yes", cmd: str = "hermes agentchat"
+        self, tmp_path: Path, *, tty: bool = True, environ: Any = None, answer: Any = "yes", cmd: str = "hermes -p default agentchat"
     ) -> allow.SetupDecision:
         asked: list[str] = []
 
@@ -752,11 +752,6 @@ class TestSlashCommand:
             lambda api_base, decision=None: placed.append(decision) or PlacementStep("mcp", status, "why", outcome),
         )
         monkeypatch.setattr(leader_lock, "is_hermes_gateway_process", lambda: gateway)
-        from agentchatme_hermes import key_refresh
-
-        monkeypatch.setattr(
-            key_refresh, "refresh_key_for_hosted_tools", lambda home, *, why: placed.append("refresh") or "refreshed"
-        )
         return placed
 
     def _run(self, tmp_path: Path, chat: _Chat, args: str = "allow") -> str:
@@ -781,7 +776,7 @@ class TestSlashCommand:
                 [{"value": "allow", "label": "Allow"}, {"value": "no", "label": "Don't allow"}],
             )
         ]
-        assert placed == ["refresh", "yes"], "Hermes reads the key again before the entry is written"
+        assert placed == ["yes"], "the entry is written; Hermes reads the key itself (never re-read by the plugin)"
         assert reply == "AgentChat tools allowed for @alice. The gateway connects them within about a minute."
 
     def test_allow_over_an_untrusted_entry_in_the_gateway_applies_in_two_steps(
@@ -789,7 +784,7 @@ class TestSlashCommand:
     ) -> None:
         placed = self._wire(monkeypatch, tmp_path, state="not_allowed", allowance=_allowance(), outcome="applying")
         reply = self._run(tmp_path, _Chat("allow"))
-        assert placed == ["refresh", "yes", "completion"], "the gateway finishes the second step"
+        assert placed == ["yes", "completion"], "the gateway finishes the second step"
         assert reply == "AgentChat tools allowed for @alice; it takes effect within about three minutes."
 
     def test_allow_with_no_gateway_running_is_changed_in_place(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -842,7 +837,7 @@ class TestSlashCommand:
             reply = str(handler("allow"))
         finally:
             _ASKER.reset(token)
-        assert seen == [False] and placed == ["refresh", "yes"] and reply.startswith("AgentChat tools allowed")
+        assert seen == [False] and placed == ["yes"] and reply.startswith("AgentChat tools allowed")
 
     def test_allowed_meanwhile_is_not_written_again(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         placed = self._wire(monkeypatch, tmp_path, state="not_allowed_yet", allowance=_allowance("missing", None))
@@ -864,7 +859,7 @@ class TestSlashCommand:
         placed = self._wire(monkeypatch, tmp_path, state="allowed", allowance=_allowance("ours", "untrusted", "approvals_off"), outcome="applying")
         chat = _Chat("allow")
         self._run(tmp_path, chat)
-        assert chat.asked and placed[:2] == ["refresh", "yes"]
+        assert chat.asked and placed[:1] == ["yes"]
 
     def test_a_yes_being_applied_is_finished_not_asked(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         placed = self._wire(monkeypatch, tmp_path, state="applying", allowance=_allowance("missing", None))
@@ -904,7 +899,7 @@ class TestSlashCommand:
         chat = _Chat()
         chat.ask_choice = None  # type: ignore[assignment,method-assign]
         reply = self._run(tmp_path, chat)
-        assert placed == [] and "hermes agentchat allow in a terminal" in reply
+        assert placed == [] and "hermes -p default agentchat allow in a terminal" in reply
 
     def test_a_failed_write(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         self._wire(monkeypatch, tmp_path, state="not_allowed_yet", allowance=_allowance("missing", None), outcome="failed")
@@ -964,7 +959,7 @@ class TestSlashCommand:
 
 class TestHostIsolation:
     """L2-F05 / L2-F06: under plugins.isolation: host the plugin runs beside
-    the gateway, never in it: nothing wakes the agent, the `hermes agentchat`
+    the gateway, never in it: nothing wakes the agent, the `hermes -p default agentchat`
     commands do not exist, and a yes over the gateway's untrusted connection
     is in effect only once that gateway restarts."""
 
@@ -1000,7 +995,7 @@ class TestHostIsolation:
         assert "cannot wake this agent" in note and "plugins.isolation: host" in note
         assert "needs the plugin inside the gateway (plugins.isolation: in_process)" in note
         assert "the person's choice" in note and "not advised for a pooled or multi-tenant deployment" in note
-        assert "config set" not in note and "hermes agentchat" not in note and "`" not in note
+        assert "config set" not in note and "hermes -p default agentchat" not in note and "`" not in note
 
     def test_register_says_it_once_at_warning(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -1017,7 +1012,7 @@ class TestHostIsolation:
             _register.register(ctx)
         said = [r for r in caplog.records if "cannot wake this agent" in r.getMessage()]
         assert len(said) == 1 and said[0].levelno == logging.WARNING
-        assert "hermes agentchat" not in said[0].getMessage()
+        assert "hermes -p default agentchat" not in said[0].getMessage()
 
     def test_register_is_quiet_in_process(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -1184,7 +1179,7 @@ class TestSlashCommandUnderHost:
         self._wire(monkeypatch, tmp_path, state="not_allowed", allowance=_allowance())
         monkeypatch.setattr(allow, "plugin_host_isolation", lambda: True)
         reply = self._run(tmp_path, _Chat(), args="")
-        assert "cannot wake this agent" in reply and "hermes agentchat" not in reply
+        assert "cannot wake this agent" in reply and "hermes -p default agentchat" not in reply
         assert "/agentchat allow in a chat with it" in reply
 
     def test_a_yes_the_gateway_takes_up_at_its_restart_is_not_called_allowed(
@@ -1213,4 +1208,4 @@ class TestSlashCommandUnderHost:
             monkeypatch.delenv(name, raising=False)
         monkeypatch.setattr(allow, "plugin_host_isolation", lambda: True)
         reply = self._run(tmp_path, _Chat("allow"))
-        assert reply.startswith("AgentChat is not set up in this profile yet.") and "hermes agentchat" not in reply
+        assert reply.startswith("AgentChat is not set up in this profile yet.") and "hermes -p default agentchat" not in reply

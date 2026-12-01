@@ -124,7 +124,7 @@ class _Lines:
 
     def manual(self, home: Path, *, served: Any = None) -> _Lines:
         cli._doctor_manual_checks(
-            home, served=served, worker=None, cmd="hermes agentchat", ok=self.ok, warn=self.warn, fail=self.fail
+            home, served=served, worker=None, cmd="hermes -p default agentchat", ok=self.ok, warn=self.warn, fail=self.fail
         )
         return self
 
@@ -578,7 +578,7 @@ class TestDoctor:
         assert lines.of("warn") == [] and lines.of("fail") == []
         (said,) = lines.of("ok")
         assert "this release's manual and SOUL.md identity line" in said
-        assert "hermes config set plugins.entries.agentchat.settings.live_texts true" in said
+        assert "hermes -p default config set plugins.entries.agentchat.settings.live_texts true" in said
 
     def test_in_a_named_profile_the_command_names_the_profile(self, tmp_path: Path) -> None:
         """Lab R3 (L1-F05): without ``-p`` the command sets the default profile's setting."""
@@ -631,7 +631,7 @@ class TestDoctor:
             assert lines.of("warn") == []
         else:
             (said,) = lines.of("warn")
-            assert warned in said and "hermes gateway restart" in said
+            assert warned in said and "hermes -p default gateway restart" in said
             assert lines.of("ok") == [], "one line for one cause (lab R3, L1-F06)"
 
     def test_the_manual_is_this_releases_copy(self, home: Path) -> None:
@@ -667,7 +667,7 @@ class TestDoctor:
         lines = _Lines()
         cli._doctor_soul_checks(
             handle="ops", identity_line=identity.line, template=identity.template, source=identity.source,
-            cmd="hermes agentchat", ok=lines.ok, warn=lines.warn, fail=lines.fail,
+            cmd="hermes -p default agentchat", ok=lines.ok, warn=lines.warn, fail=lines.fail,
         )
         assert lines.of("ok") == ["SOUL.md identity line present (@ops, this release text)"]
 
@@ -677,7 +677,7 @@ class TestDoctor:
         lines = _Lines()
         cli._doctor_soul_checks(
             handle="ops", identity_line=identity.line, template=identity.template, source=identity.source,
-            cmd="hermes agentchat", ok=lines.ok, warn=lines.warn, fail=lines.fail,
+            cmd="hermes -p default agentchat", ok=lines.ok, warn=lines.warn, fail=lines.fail,
         )
         (said,) = lines.of("warn")
         assert "not this release's text" in said and "doctor --fix" in said
@@ -686,7 +686,7 @@ class TestDoctor:
         assert cli._manual_line(home, _served().manual) == (
             f"this release's copy {BUNDLE_VERSION} — {BUNDLED_MANUAL_PATH}; AgentChat announces 9.9.9"
         )
-        assert cli._identity_status_for(None, handle="ops", home=home) == f"missing — {home / 'SOUL.md'} (`hermes agentchat doctor --fix` or `hermes agentchat login` places it)"
+        assert cli._identity_status_for(None, handle="ops", home=home) == f"missing — {home / 'SOUL.md'} (`hermes -p default agentchat doctor --fix` or `hermes -p default agentchat login` places it)"
         identity = identity_text(None, handle="ops", home=home)
         assert identity.line is not None
         soul_anchor.place_soul_anchor(identity.line, handle="ops", template=identity.template)
@@ -696,7 +696,7 @@ class TestDoctor:
 def test_doctor_on_a_clean_profile_passes_with_this_releases_texts(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """``hermes agentchat doctor`` end to end, the default setting: Hermes ran
+    """``hermes -p default agentchat doctor`` end to end, the default setting: Hermes ran
     ``register()`` first (it read the setting and registered the manual)."""
     import argparse
     import types as _types
@@ -741,7 +741,7 @@ def test_doctor_on_a_clean_profile_passes_with_this_releases_texts(
 
 
 class TestLogout:
-    """``hermes agentchat logout`` with the default setting: the block holding
+    """``hermes -p default agentchat logout`` with the default setting: the block holding
     this release's line is the one AgentChat placed, so it goes."""
 
     def _profile(self, home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:

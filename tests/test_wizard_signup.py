@@ -625,8 +625,11 @@ class TestMenuRouting:
             "Skip for now",
         ]
         assert menus.person.said("success") == ["AgentChat ready"]
-        # A profile's first key, no gateway serving it: no restart line (lab R3, L1-F02).
-        assert menus.person.said("info") == [credentials.NO_RESTART_LINE]
+        # A profile's first key, no gateway serving it: no restart line (lab R3, L1-F02), only
+        # Hermes' own reload of the plugin so the running gateway reads the key (Nous review, 0.9.4).
+        from agentchatme_hermes.profile_scope import resolve_hermes_home
+
+        assert menus.person.said("info") == [credentials.reload_line(resolve_hermes_home())]
         assert not any("restart" in text.lower() and "no restart" not in text.lower() for _, text in menus.person.transcript)
 
     def test_fresh_menu_with_no_gateway_running_says_it_waits_for_one(self, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -56,10 +56,21 @@ def _hermes_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return home
 
 
+# Hermes main moved its MCP client into the ``tools.mcp`` package (2026-11-30), leaving shims
+# at some of the old ``tools.mcp_tool_*`` paths only.
+_MOVED_PREFIX = ("tools.mcp_tool_", "tools.mcp.")
+
+
 def _import(name: str) -> Any:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return importlib.import_module(name)
+        try:
+            return importlib.import_module(name)
+        except ModuleNotFoundError as missing:
+            old, new = _MOVED_PREFIX
+            if not name.startswith(old) or missing.name != name:
+                raise
+            return importlib.import_module(new + name[len(old):])
 
 
 def _params(fn: Any) -> set[str]:
@@ -260,9 +271,9 @@ def test_the_setup_line_is_rendered_into_a_new_sessions_prompt_until_setup_is_do
         assert setup_prompt.register_setup_section(ctx, ProfileScope.capture(_hermes_home)) is True
         rendered = _plugin_manager.render_system_prompt_sections({"session_id": "s", "platform": "cli"})
         texts = {item.id: item.content for item in rendered}
-        assert texts.get(setup_prompt.SECTION_ID) == setup_prompt.NOT_SET_UP.format(cmd="hermes agentchat")
+        assert texts.get(setup_prompt.SECTION_ID) == setup_prompt.NOT_SET_UP.format(cmd="hermes -p default agentchat")
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(setup_prompt, "section_text", lambda home, *, api_base: "")
+            patch.setattr(setup_prompt, "section_text", lambda home, *, api_base, platform=None: "")
             rendered = _plugin_manager.render_system_prompt_sections({"session_id": "t", "platform": "cli"})
         assert setup_prompt.SECTION_ID not in {item.id for item in rendered}, "an empty line is skipped"
     finally:
@@ -280,18 +291,14 @@ def test_the_reminder_hook_is_one_hermes_runs_before_each_turn() -> None:
     assert '"pre_llm_call"' in source and "parent_session_id=" in source and "platform=" in source
 
 
-def test_the_graceful_restart_is_sigusr1_and_ensure_exists() -> None:
-    """The restart the person's Allow starts (gateway_restart): Hermes' gateway handles SIGUSR1 as
-    its drain-first restart, and ``hermes gateway ensure`` is a command (what the helper runs when no
-    supervisor relaunches)."""
-    import signal
-
-    if not hasattr(signal, "SIGUSR1"):
-        pytest.skip("no SIGUSR1 here (Windows): the person restarts")
-    handler = inspect.getsource(_import("gateway.run")._start_gateway_make_restart_signal_handler)
-    assert "request_restart(" in handler, "SIGUSR1 is the drain-first restart"
+def test_the_restart_words_name_commands_this_hermes_has() -> None:
+    """The plugin never restarts the gateway (Nous review, 0.9.4); it tells the person how. The
+    ways it names exist here: `hermes gateway restart` and the `/restart` gateway command."""
+    commands = _import("hermes_cli.commands")
+    command = commands.resolve_command("restart")
+    assert command is not None and not getattr(command, "cli_only", False)
     gateway_cli = inspect.getsource(_import("hermes_cli.subcommands.gateway"))
-    assert "Pending startup is not readiness" in gateway_cli, "`hermes gateway ensure` and its exit codes"
+    assert '"restart"' in gateway_cli
 
 
 # ─── the manual: a plugin skill whose file the plugin keeps current ────────
@@ -665,7 +672,7 @@ def test_doctor_reads_a_catalog_install_record_as_hermes_does(_hermes_home: Path
     assert line is not None
     assert line.startswith(f"from the Hermes plugin catalog at {sha[:8]}")
     assert ("off the catalog's pin" in line) is (hermes["pin"] == "")
-    assert "`hermes plugins update agentchat`" in line
+    assert "`hermes -p default plugins update agentchat`" in line
 
 
 def test_hermes_unload_stops_our_runtime(tmp_path: Path) -> None:
@@ -1216,7 +1223,7 @@ def _late_key(home: Path, registry: Any, key: str) -> None:
 _ENTRY = {"url": "https://example.invalid/mcp", "headers": {"Authorization": "Bearer ${AGENTCHAT_API_KEY}"}}
 
 
-def test_a_key_saved_after_hermes_read_the_sources_reaches_the_tools_header(
+def test_a_key_saved_after_hermes_read_the_sources_reaches_the_tools_header_after_hermes_reloads_the_plugin(
     _hermes_home: Path, _source_registry: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Hermes Desktop, Nov 29: the plugin loaded before the agent signed up.
@@ -1224,11 +1231,14 @@ def test_a_key_saved_after_hermes_read_the_sources_reaches_the_tools_header(
     (a per-profile copy, the home marked read, the environment untouched), so
     the process load the gateway's MCP reconcile runs read nothing again and
     the connect failed on the unset variable — through Hermes' own MCP config
-    path, with its own error class. The plugin's re-read (Hermes' own
-    post-discovery sequence) fixes it."""
+    path, with its own error class. The plugin never re-reads Hermes' sources
+    (Nous review of 0.9.3); what brings the key in is Hermes' own re-read after
+    plugin discovery, which a running gateway runs when ``hermes plugins
+    enable`` makes it discover the plugin again (``reload-plugins`` →
+    ``discover_plugins(force=True)``): the step the key-in-use line names."""
     from fake_keys import api_key
 
-    from agentchatme_hermes import key_refresh
+    from agentchatme_hermes import key_unread
 
     key = api_key("contract_late_key_value")
     monkeypatch.setenv("AGENTCHAT_API_KEY", "")
@@ -1241,25 +1251,83 @@ def test_a_key_saved_after_hermes_read_the_sources_reaches_the_tools_header(
     config = _import("tools.mcp_tool_config")
     with pytest.raises(ValueError) as unset:
         config._require_rendered_remote("agentchat", config._interpolate_env_vars(_ENTRY))
-    assert getattr(unset.value, "failure_class", None) == key_refresh.MISSING_CREDENTIALS
-    assert key_refresh.is_missing_key_cause(str(unset.value)), "Hermes' words, the fallback, still match"
+    assert getattr(unset.value, "failure_class", None) == key_unread.MISSING_CREDENTIALS
+    assert key_unread.is_missing_key_cause(str(unset.value)), "Hermes' words, the fallback, still match"
     with _home_override(_hermes_home):
-        assert key_refresh.refresh_key_for_hosted_tools(_hermes_home, why="contract") == "refreshed"
-        assert key_refresh.refresh_key_for_hosted_tools(_hermes_home, why="contract") == "visible", "no second reset"
+        manager = _import("hermes_cli.plugins").PluginManager()
+        manager._refresh_secret_sources_after_discovery()  # what every plugin discovery ends with
     rendered = config._require_rendered_remote("agentchat", config._interpolate_env_vars(_ENTRY))
     assert rendered["headers"]["Authorization"] == f"Bearer {key}"
 
 
-def test_a_routed_profiles_re_read_stays_in_its_own_scope(
-    _hermes_home: Path, _source_registry: Any, _multiplexed: Any, monkeypatch: pytest.MonkeyPatch
+_KEY_SOURCE_PROBE = """    from agentchatme_hermes import key_source
+    ctx.register_secret_source(key_source.build_key_source())"""
+
+
+def _run_reload_verb(home: Path) -> dict[str, Any]:
+    """Hermes' own control-socket ``reload-plugins`` (what ``hermes plugins enable`` / ``disable``
+    ask the running gateway for, ``hermes_cli/plugins_activation.py`` ``reload_running_gateway``),
+    run in-process for a single-profile gateway with no adapters."""
+    import asyncio
+    from types import SimpleNamespace
+
+    rewire = _import("gateway.run_plugin_rewire")
+    runner = SimpleNamespace(_served_profile_homes={}, _primary_profile_name="default", adapters={},
+                             config=SimpleNamespace(multiplex_profiles=False))
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    try:
+        with _home_override(home):
+            return dict(rewire.reload_plugins_verb(runner, loop)({}))
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(5.0)
+        loop.close()
+
+
+def test_hermes_reload_verb_brings_a_late_key_to_the_tools_header(
+    _hermes_home: Path, _source_registry: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """On a gateway serving several profiles, the re-read for profile b fills b's
-    own copy only: the process environment gets neither b's key nor any line of
-    b's .env, and the launch profile's copy is unchanged."""
+    """The step a first sign-up into a running gateway prints (:func:`.key_unread.reload_steps`),
+    against Hermes' own code: a gateway discovered a plugin that supplies our key source before the
+    agent signed up; the key and ``secrets.agentchat`` came later; a per-profile load ran first, so
+    the MCP connect fails on the unset variable. Hermes' ``reload-plugins`` verb (what ``plugins
+    enable`` asks the running gateway for) discovers again, and the header resolves."""
     from fake_keys import api_key
 
-    from agentchatme_hermes import key_refresh
-    from agentchatme_hermes.profile_scope import ProfileScope
+    from agentchatme_hermes import key_store, key_unread
+
+    key = api_key("contract_reload_verb_value")
+    monkeypatch.setenv("AGENTCHAT_API_KEY", "")
+    monkeypatch.delenv("AGENTCHAT_API_KEY")
+    env_loader = _import("hermes_cli.env_loader")
+    plugins = _import("hermes_cli.plugins")
+    _probe_plugin(_hermes_home, "acprobe", _KEY_SOURCE_PROBE)
+    with _home_override(_hermes_home):
+        plugins.discover_plugins(force=True)  # the gateway's discovery, before sign-up
+    config_path = _hermes_home / "config.yaml"
+    config_path.write_text(config_path.read_text(encoding="utf-8") + _SECRETS_BLOCK, encoding="utf-8")
+    key_store.write_store(_hermes_home, api_key=key, handle="x", api_base="https://api.agentchat.me")
+    env_loader.hydrate_profile_secret_sources(_hermes_home)  # a per-profile load first (a Desktop read)
+    env_loader.load_hermes_dotenv(hermes_home=_hermes_home)  # what the MCP reconcile runs
+    config = _import("tools.mcp_tool_config")
+    with pytest.raises(ValueError) as unset:
+        config._require_rendered_remote("agentchat", config._interpolate_env_vars(_ENTRY))
+    assert key_unread.is_missing_key_cause(str(unset.value), getattr(unset.value, "failure_class", None))
+    answer = _run_reload_verb(_hermes_home)
+    assert answer.get("reloaded") is True and "acprobe" in answer.get("plugins", []), answer
+    rendered = config._require_rendered_remote("agentchat", config._interpolate_env_vars(_ENTRY))
+    assert rendered["headers"]["Authorization"] == f"Bearer {key}"
+
+
+def test_hermes_re_read_for_a_routed_profile_stays_in_its_own_scope(
+    _hermes_home: Path, _source_registry: Any, _multiplexed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a gateway serving several profiles, Hermes' re-read after a discovery for profile b (what
+    the reload step brings about) fills b's own copy only: the process environment gets neither b's
+    key nor any line of b's .env, and the launch profile's copy is unchanged."""
+    from fake_keys import api_key
 
     monkeypatch.setenv("AGENTCHAT_API_KEY", "")
     monkeypatch.delenv("AGENTCHAT_API_KEY")
@@ -1273,15 +1341,61 @@ def test_a_routed_profiles_re_read_stays_in_its_own_scope(
     env_loader.reset_secret_source_cache()
     env_loader.load_hermes_dotenv(hermes_home=_hermes_home)
     _multiplexed()
-    _late_key(other, _source_registry, b_key)
-    with _home_override(other):
-        scope = ProfileScope.capture(other)
     before_a = env_loader.get_secret_source_values(_hermes_home)
-    assert scope.run(key_refresh.refresh_key_for_hosted_tools, other, why="contract") in ("refreshed", "visible")
+    with _home_override(other):
+        _late_key(other, _source_registry, b_key)
+        _import("hermes_cli.plugins").PluginManager()._refresh_secret_sources_after_discovery()
     assert os.environ.get("AGENTCHAT_API_KEY") != b_key
     assert "CONTRACT_B_ONLY" not in os.environ
     assert env_loader.get_secret_source_values(_hermes_home) == before_a
     assert env_loader.get_secret_source_values(other).get("AGENTCHAT_API_KEY") == b_key
+
+
+def test_the_status_row_words_an_unset_key_as_the_plugin_reads_them(
+    _hermes_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The user-facing words for an unread key (doctor, the Allow, the reminder, the setup line)
+    rest on Hermes' status row (``get_mcp_status``: no ``failure_class`` on any Hermes version), so
+    on its English text: the error Hermes formats for a connect that failed on the unset variable,
+    as its connect path records it, must still name the variable and say it is not set."""
+    from agentchatme_hermes import key_unread
+
+    monkeypatch.setenv("AGENTCHAT_API_KEY", "")
+    monkeypatch.delenv("AGENTCHAT_API_KEY")
+    config = _import("tools.mcp_tool_config")
+    with pytest.raises(ValueError) as unset:
+        config._require_rendered_remote("agentchat", config._interpolate_env_vars(_ENTRY))
+    formats = [
+        getattr(module, "_format_connect_error", None)
+        for module in (_try_import("tools.mcp.errors"), _try_import("tools.mcp_tool_errors"), _try_import("tools.mcp_tool"))
+    ]
+    formatted = [fn(unset.value) for fn in formats if callable(fn)]
+    message = formatted[0] if formatted else str(unset.value)
+    assert key_unread.is_missing_key_cause(message), message
+    discovery = _import("tools.mcp_tool_discovery")
+    note = getattr(discovery, "_note_connect_failure", None)
+    if callable(note):  # the connect path's own record, read back through the status row
+        name = "agentchat"
+        try:
+            note(name, unset.value)
+            rows = discovery.get_mcp_status(configured={name: dict(_ENTRY)})
+            row = next(r for r in rows if r.get("name") == name)
+            assert row.get("status") == "failed" and key_unread.is_missing_key_cause(row.get("error")), row
+            assert "failure_class" not in row or row.get("failure_class") in (None, key_unread.MISSING_CREDENTIALS)
+        finally:
+            core = _try_import("tools.mcp.common") or _try_import("tools.mcp_tool")
+            for attr in ("_server_connect_errors", "_server_connect_failures", "_server_connect_retry_after"):
+                store = getattr(getattr(core, "_core", core), attr, None) if core is not None else None
+                if isinstance(store, dict):
+                    for key in [k for k in store if name in str(k)]:
+                        store.pop(key, None)
+
+
+def _try_import(name: str) -> Any:
+    try:
+        return _import(name)
+    except ImportError:
+        return None
 
 
 def test_hermes_keeps_the_key_out_of_the_agents_commands(
@@ -1303,13 +1417,15 @@ def test_hermes_keeps_the_key_out_of_the_agents_commands(
 
     config_path.write_text("model:\n  default: stub\n", encoding="utf-8")
     assert local.build_subprocess_env().get("AGENTCHAT_API_KEY") == probe, "without the block: the leak"
-    assert cli._hermes_strips_key_from_commands() is False
+    assert cli._hermes_strips_key_from_commands(False) is None, "not our block: the lines above say it"
 
     config_path.write_text(_SECRETS_BLOCK, encoding="utf-8")
     assert "AGENTCHAT_API_KEY" not in local.build_subprocess_env()
     assert "AGENTCHAT_API_KEY" not in local._sanitize_subprocess_env(dict(os.environ))
     assert passthrough.register_env_passthrough(["AGENTCHAT_API_KEY"]) == ["AGENTCHAT_API_KEY"], "refused"
-    assert cli._hermes_strips_key_from_commands() is True
+    assert cli._hermes_strips_key_from_commands(True) is True, "configured: v0.23.2+ and our block"
+    release = cli.hermes_release()  # None where Hermes reports no release (a checkout without tags)
+    assert release is None or release >= (0, 23, 2), "read from Hermes' public user-agent helper"
 
 
 def test_the_secrets_block_round_trips_through_hermes_config(_hermes_home: Path) -> None:
@@ -1769,7 +1885,7 @@ def test_hermes_mcp_status_surface_and_the_parked_remedy() -> None:
     mcp_tool = _import("tools.mcp_tool")
     assert mcp_tool._PARKED_RETRY_INTERVAL == 300
     remedy = hosted_tools.parked_remedy()
-    assert "after 5 minutes" in remedy and "`hermes gateway restart`" in remedy and "Restart gateway" in remedy
+    assert "after 5 minutes" in remedy and "`hermes -p default gateway restart`" in remedy and "Restart gateway" in remedy
     assert "reload" not in remedy
     if hasattr(mcp_tool, "_PARKED_PROBE_BACKOFF_MAX"):
         assert mcp_tool._PARKED_PROBE_BACKOFF_MAX == 3600

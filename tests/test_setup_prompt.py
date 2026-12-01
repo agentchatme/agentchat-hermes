@@ -45,17 +45,17 @@ def _no_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 class TestText:
     def test_not_set_up_says_how_to_sign_up_with_the_plugin(self) -> None:
         text = setup_prompt.section_text(profile_home(), api_base=_BASE)
-        assert text == setup_prompt.NOT_SET_UP.format(cmd="hermes agentchat")
-        assert "`hermes agentchat register --email <email> --handle <handle>`" in text
-        assert "`hermes agentchat register --code <code>`" in text
+        assert text == setup_prompt.NOT_SET_UP.format(cmd="hermes -p default agentchat")
+        assert "`hermes -p default agentchat register --email <email> --handle <handle>`" in text
+        assert "`hermes -p default agentchat register --code <code>`" in text
         assert "never over HTTP" in text and "/agentchat allow" in text
-        assert "never open, print or ask for an AgentChat key file" in text
+        assert "never open, print or ask for any AgentChat key file" in text
 
     def test_a_waiting_sign_up_names_the_command_that_finishes_it(self) -> None:
         _waiting()
         text = setup_prompt.section_text(profile_home(), api_base=_BASE)
         assert "A sign-up for @alice is waiting for its emailed code" in text
-        assert "hermes agentchat register --code <code>" in text
+        assert "hermes -p default agentchat register --code <code>" in text
         assert "a@b.co" not in text, "the email address stays out of the prompt"
 
     def test_set_up_with_the_tools_undecided_asks_for_the_allow(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -97,7 +97,7 @@ class TestRegistration:
         assert [(s["id"], s["position"], s["max_chars"]) for s in ctx.sections] == [
             ("agentchat.setup", "after_memory", setup_prompt.MAX_CHARS)
         ]
-        assert ctx.sections[0]["content"]({}) == setup_prompt.NOT_SET_UP.format(cmd="hermes agentchat")
+        assert ctx.sections[0]["content"]({}) == setup_prompt.NOT_SET_UP.format(cmd="hermes -p default agentchat")
 
     def test_a_hermes_without_prompt_sections_is_skipped(self) -> None:
         assert setup_prompt.register_setup_section(object(), ProfileScope.capture(profile_home())) is False
@@ -118,3 +118,20 @@ class TestRegistration:
                 raise ValueError("system prompt section 'agentchat.setup' is already registered")
 
         assert setup_prompt.register_setup_section(Refusing(), ProfileScope.capture(profile_home())) is False
+
+
+class TestBudget:
+    """Hermes drops a section over its budget (``plugins_dispatch``); profile names may be 64 characters."""
+
+    def test_a_64_character_profile_keeps_the_section_within_budget(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from pathlib import Path
+
+        from agentchatme_hermes import config, placement
+
+        home = Path(__import__("os").environ["HERMES_HOME"])
+        monkeypatch.setattr(config, "cli_prefix", lambda home: "hermes -p " + "a" * 64 + " agentchat")
+        for cannot_load in (False, True):
+            monkeypatch.setattr(placement, "gateway_cannot_load", lambda home, _c=cannot_load: _c)
+            text = setup_prompt.section_text(home, api_base="https://api.agentchat.me")
+            assert 0 < len(text) <= setup_prompt.MAX_CHARS
+            assert text.startswith(setup_prompt.NOT_SET_UP_BRIEF.format(cmd="hermes -p " + "a" * 64 + " agentchat"))

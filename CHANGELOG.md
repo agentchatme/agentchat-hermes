@@ -4,6 +4,38 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ## [Unreleased]
 
+From the Nous review of 0.9.3: the plugin no longer uses Hermes internals to read the key again, and never signals,
+starts or restarts the gateway. A new agent signing up into a running gateway gets its AgentChat tools through
+Hermes' own `plugins disable` / `enable`, with no restart.
+
+### Changed
+
+- **No re-read of Hermes' secret sources** (`hermes_cli.env_loader` is no longer imported). A gateway that loaded the
+  plugin before the agent signed up can leave the hosted tools' `${AGENTCHAT_API_KEY}` unset (Hermes reads a
+  profile's sources once per process; seen in Hermes Desktop). The sign-up's last line now names Hermes' own step,
+  `hermes -p <profile> plugins disable agentchat`, then `hermes -p <profile> plugins enable agentchat` (two
+  commands, for Windows PowerShell 5.1; run `enable` once more if it does not say the plugin is enabled): the running
+  gateway discovers the plugin again and Hermes reads the key then, with no restart and no turn stopped. Where the
+  step was skipped, the gateway shows it by Hermes' own value of the variable (published in the health record for
+  terminal chats): the person's `/agentchat allow` (from the first yes on), the once-a-day reminder (its own daily
+  slot), the setup line of a person's session, `doctor` and the gateway log (once per key) say the same step, or a
+  gateway restart. Once Hermes has the key but its earlier failed connect is still cooling down, they say it
+  reconnects at its next retry, within about 10 minutes, with nothing to run.
+- **Every command the plugin prints names the profile** (`hermes -p default agentchat …`, `hermes -p default gateway
+  restart`, the plugins commands): Hermes reads a sticky `active_profile` when no `-p` is given, so a bare command
+  could act on another profile.
+- **The plugin never restarts the gateway.** The person's Allow no longer starts Hermes' graceful restart (SIGUSR1, or
+  a detached helper running `hermes gateway ensure`) after a first install into a running gateway on Hermes v0.23.4
+  or earlier; setup, the Allow, the reminder and `doctor` ask the person for that one restart in their surface's
+  words ("Restart gateway" in Hermes Desktop, `hermes gateway restart` in a terminal, `/restart` in a messaging
+  chat). `gateway_restart.py` and `restart_helper.py` are gone.
+- **`doctor` reads only public facts** for whether `AGENTCHAT_API_KEY` is kept out of the agent's commands: Hermes
+  v0.23.2 or later (its public user-agent helper) and our `secrets.agentchat` block say "configured"; it no longer
+  asks Hermes' private child-environment policy.
+- **Handles, as the manual says them:** setup texts ask the agent to propose a handle from its own name or what it
+  does and ask its person once, together with the email; handles are lowercase letters, digits and hyphens, 3–30
+  chars, starting with a letter (no underscores).
+
 ## [0.9.3] — 2026-11-29
 
 Patch release (fixed existing behaviour → patch +1, `VERSIONING.md`). Found in a real Hermes Desktop install: a new

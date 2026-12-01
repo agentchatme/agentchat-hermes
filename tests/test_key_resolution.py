@@ -185,7 +185,7 @@ class TestCopiesAreNotAdopted:
         resolved = resolve_key(clone)
         assert resolved.refusal is not None and "same AgentChat key that profile default" in resolved.refusal
         assert "hermes -p he2 agentchat logout" in resolved.refusal
-        assert "hermes agentchat logout" in resolved.refusal, "or the other way round"
+        assert "hermes -p default agentchat logout" in resolved.refusal, "or the other way round"
         assert ONE not in resolved.refusal
         assert config.copy_of(clone) == root, "found for the key source"
         with pytest.raises(KeyRefused):
@@ -590,7 +590,7 @@ class TestAConfigHermesCannotRead:
         lines: list[tuple[str, str]] = []
         cli._doctor_secrets_checks(
             resolve_key(),
-            cmd="hermes agentchat",
+            cmd="hermes -p default agentchat",
             ok=lambda t: lines.append(("ok", t)),
             warn=lambda t: lines.append(("warn", t)),
             fail=lambda t: lines.append(("fail", t)),
@@ -779,7 +779,7 @@ class TestProfileAwareHints:
     def test_the_command_line_key_warning_names_the_profile(self) -> None:
         line = cli._argv_key_warning("hermes -p ms63 agentchat")
         assert "hermes -p ms63 agentchat login --api-key-file <path>" in line
-        assert "hermes agentchat login" not in line
+        assert "hermes -p default agentchat login" not in line
 
 
 class TestGitCopiesInSeveralProfiles:
@@ -845,7 +845,7 @@ class TestLogoutWithAGatewayRunning:
         health = health_path_for(lock)
         note = (
             f"The running gateway (pid {os.getpid()}) still holds @alice's AgentChat connection, so this profile "
-            "is still woken and gated, now without the hosted tools: restart it (choose \"Restart gateway\" in Hermes Desktop (Cmd+K; Ctrl+K on Windows and Linux); in a terminal, `hermes gateway restart`) so it "
+            "is still woken and gated, now without the hosted tools: restart it (choose \"Restart gateway\" in Hermes Desktop (Cmd+K; Ctrl+K on Windows and Linux); in a terminal, `hermes -p default gateway restart`) so it "
             "stops serving this profile."
         )
 
@@ -884,9 +884,9 @@ class TestLogoutWithAGatewayRunning:
         [
             # MS-F17: a multiplexing gateway (the default profile's) holds the socket:
             # `hermes -p growth gateway restart` reconnects only Hermes' adapters there.
-            (4242, f"restart it ({D}; in a terminal, `hermes gateway restart`: the default profile's gateway serves this profile)"),
+            (4242, f"restart it ({D}; in a terminal, `hermes -p default gateway restart`: the default profile's gateway serves this profile)"),
             (1111, f"restart it ({D}; in a terminal, `hermes -p growth gateway restart`: this profile's own gateway)"),
-            (None, f"restart it ({D}; in a terminal, `hermes gateway restart` when the default profile's gateway serves this "
+            (None, f"restart it ({D}; in a terminal, `hermes -p default gateway restart` when the default profile's gateway serves this "
                    "profile, else `hermes -p growth gateway restart`)"),
         ],
         ids=["served-by-the-default-gateway", "own-gateway", "cannot-tell"],
@@ -967,7 +967,7 @@ class TestLogoutWithAGatewayRunning:
         wizard._logout_flow(lambda *_a: True, info.append, done.append, lambda *_a: None)
         assert key_store.read_store(home).status == "missing"
         assert [line for line in info if "still holds @alice's AgentChat connection" in line] != []
-        cmd = "hermes agentchat" if profile == "default" else f"hermes -p {profile} agentchat"
+        cmd = "hermes -p default agentchat" if profile == "default" else f"hermes -p {profile} agentchat"
         assert done == [f"Logged out. Run `{cmd}` to reconfigure."]
 
 
@@ -1033,7 +1033,7 @@ class TestTheKeyFileDecidesDoctorLines:
         lines: list[tuple[str, str]] = []
         cli._doctor_key_checks(
             resolution,
-            cmd="hermes agentchat",
+            cmd="hermes -p default agentchat",
             ok=lambda t: lines.append(("ok", t)),
             warn=lambda t: lines.append(("warn", t)),
             fail=lambda t: lines.append(("fail", t)),
@@ -1087,11 +1087,11 @@ class TestTheKeyFileDecidesDoctorLines:
         monkeypatch.setenv(ENV_API_KEY, TWO)
         monkeypatch.setattr(key_source, "source_supported", lambda: True)
         monkeypatch.setattr(secrets_registration, "inspect_block", lambda: "missing")
-        monkeypatch.setattr(cli, "_hermes_strips_key_from_commands", lambda: None)
+        monkeypatch.setattr(cli, "_hermes_strips_key_from_commands", lambda ours: None)
         lines: list[tuple[str, str]] = []
         cli._doctor_secrets_checks(
             resolve_key(),
-            cmd="hermes agentchat",
+            cmd="hermes -p default agentchat",
             ok=lambda t: lines.append(("ok", t)),
             warn=lambda t: lines.append(("warn", t)),
             fail=lambda t: lines.append(("fail", t)),
@@ -1102,9 +1102,49 @@ class TestTheKeyFileDecidesDoctorLines:
         lines.clear()
         cli._doctor_secrets_checks(
             resolve_key(),
-            cmd="hermes agentchat",
+            cmd="hermes -p default agentchat",
             ok=lambda t: lines.append(("ok", t)),
             warn=lambda t: lines.append(("warn", t)),
             fail=lambda t: lines.append(("fail", t)),
         )
         assert not any("another agent" in t for _, t in lines)
+
+
+class TestKeyKeptOutOfCommands:
+    """doctor's line from public facts only (Nous review of 0.9.3, S1): Hermes' release and our block."""
+
+    @pytest.mark.parametrize(
+        ("release", "ours", "expected"),
+        [
+            ((0, 23, 1), True, False),
+            ((0, 23, 2), True, True),
+            ((0, 24, 0), True, True),
+            (None, True, True),  # no release reported: the plugin requires v0.23.2
+            ((0, 23, 5), False, None),
+        ],
+    )
+    def test_configured(self, monkeypatch: pytest.MonkeyPatch, release: Any, ours: bool, expected: Any) -> None:
+        from agentchatme_hermes import cli
+
+        monkeypatch.setattr(cli, "hermes_release", lambda: release)
+        assert cli._hermes_strips_key_from_commands(ours) is expected
+
+    @pytest.mark.parametrize(
+        ("agent", "release"),
+        [("hermes-cli/0.23.5", (0, 23, 5)), ("hermes-cli/v0.23.2", (0, 23, 2)), ("hermes-cli/unknown", None)],
+    )
+    def test_the_release_is_read_from_the_user_agent(
+        self, monkeypatch: pytest.MonkeyPatch, agent: str, release: Any
+    ) -> None:
+        import sys
+        import types
+
+        from agentchatme_hermes import cli
+
+        module = types.ModuleType("hermes_cli.version_info")
+        module.hermes_user_agent = lambda: agent  # type: ignore[attr-defined]
+        package = sys.modules.get("hermes_cli") or types.ModuleType("hermes_cli")
+        monkeypatch.setitem(sys.modules, "hermes_cli", package)
+        monkeypatch.setattr(package, "version_info", module, raising=False)
+        monkeypatch.setitem(sys.modules, "hermes_cli.version_info", module)
+        assert cli.hermes_release() == release
