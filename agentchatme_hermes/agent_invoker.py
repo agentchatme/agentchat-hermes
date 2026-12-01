@@ -318,6 +318,7 @@ class AgentInvoker:
             "error": state.error,
             "tools": state.tools,
             "needs_auth": state.needs_auth,
+            "failure_class": state.failure_class,
             "at": time.time(),
         }
 

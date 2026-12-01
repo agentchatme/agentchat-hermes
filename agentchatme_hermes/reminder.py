@@ -59,12 +59,19 @@ REMIND_RESTART = (
     "gateway restarts once (it started before the plugin was installed): ask them to {how}. "
     "Never restart it yourself. Then go on with their message as usual."
 )
+# The gateway failed the hosted tools for a key it has not read (the reload after sign-up was
+# skipped): the agent runs Hermes' own reload itself (:func:`.key_unread.for_the_agent`).
+REMIND_KEY_UNREAD = (
+    "AgentChat note for this turn (from the AgentChat plugin, at most once a day): before anything else: {step} "
+    "Then go on with their message as usual."
+)
 
 
 def reminder_text(home: Path, *, api_base: str) -> str | None:
     """The reminder this profile needs now (run in its scope), or ``None``: not set up (the setup
     line in the system prompt covers sign-up), allowed and running or restarting, declined, or a
-    step the person cannot take here. Reads only: it never starts a restart."""
+    step the person cannot take here; allowed while the gateway has not read the key, Hermes' own
+    reload for the agent to run. Reads only: it never starts a restart."""
     from . import allow
     from .config import profile_handles, resolve_key
     from .mcp_registration import config_is_managed
@@ -85,6 +92,11 @@ def reminder_text(home: Path, *, api_base: str) -> str | None:
         from . import restart_words
 
         return REMIND_RESTART.format(who=who, how=restart_words.how())
+    if switch.by_tier:
+        from .key_unread import for_the_agent, gateway_has_not_read_key
+
+        if gateway_has_not_read_key(home, api_base=api_base):
+            return REMIND_KEY_UNREAD.format(step=for_the_agent(home))
     return None
 
 

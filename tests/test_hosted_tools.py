@@ -381,9 +381,9 @@ class TestDoctorLines:
                  "at": "2026-11-22T14:52:08.624Z"}
         level, line = _describe_worker({"state": "idle", "loop": {"recent_cycles": [cycle]}}, now=1000.0) or ("", "")
         assert level == "warn" and "tools_unavailable" in line
-        assert "a gateway restart reconnects them" in line
+        assert "what brings them back" in line
         level, line = _describe_worker({"state": "idle", "loop": {"recent_cycles": [cycle] * 3}}, now=1000.0) or ("", "")
-        assert level == "fail" and "a gateway restart reconnects them" in line
+        assert level == "fail" and "what brings them back" in line
 
     @pytest.mark.parametrize("state", ["not_allowed_yet", "not_allowed", "applying", "disabled"])
     def test_a_run_paused_by_the_switch_is_said_not_alarmed_on(self, state: str) -> None:

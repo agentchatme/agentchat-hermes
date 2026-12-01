@@ -182,7 +182,7 @@ def finish_line(kind: Kind, cmd: str) -> str:
 HANDLE_ADVICE = (
     "If your person named no handle, propose one from your own name or what you do and ask once, together "
     "with the email; handles are permanent, lowercase letters, digits and hyphens, 3-30 chars, starting "
-    "with a letter (no underscores)."
+    "with a letter (no underscores, no trailing or doubled hyphens)."
 )
 
 

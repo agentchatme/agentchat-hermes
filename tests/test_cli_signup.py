@@ -683,7 +683,7 @@ class TestKeyInUse:
         monkeypatch.delenv("HERMES_SESSION_ID", raising=False)
         self._register(monkeypatch)
         out = capsys.readouterr().out
-        assert "`hermes plugins disable agentchat && hermes plugins enable agentchat`" in out
+        assert "`hermes -p default plugins disable agentchat`, then `hermes -p default plugins enable agentchat`" in out
         assert "hermes gateway restart" not in out
 
     def test_in_an_agents_terminal_a_first_key_names_no_restart_at_all(
@@ -692,7 +692,7 @@ class TestKeyInUse:
         monkeypatch.setenv("HERMES_SESSION_ID", "20261127_002100_r3c")
         self._register(monkeypatch)
         out = capsys.readouterr().out
-        assert "plugins disable agentchat && hermes plugins enable agentchat" in out
+        assert "plugins disable agentchat`, then `hermes -p default plugins enable agentchat`" in out
         assert "restart" not in out.replace("no restart", "")
 
     def test_another_key_while_a_gateway_serves_needs_the_restart(
@@ -723,7 +723,7 @@ class TestKeyInUse:
         self._serving(monkeypatch, False)
         self._register(monkeypatch)
         out = capsys.readouterr().out
-        assert "plugins enable agentchat` now" in out and "hermes gateway restart" not in out
+        assert "plugins enable agentchat` (if that does not say" in out and "hermes gateway restart" not in out
 
     def test_in_an_agents_terminal_the_restart_is_the_persons(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

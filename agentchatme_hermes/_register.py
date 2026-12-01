@@ -187,8 +187,9 @@ def register(ctx: Any) -> None:
     except Exception:
         logger.error("agentchat plugin: the setup section could not be registered", exc_info=True)
 
-    # Once a day, in a turn the person started, the reminder of a step only the person can take
-    # (Allow; or the restart where the plugin could not start it): see reminder.py.
+    # Once a day, in a turn the person started, the reminder of a step setup still needs (the
+    # person's Allow or restart; the agent's own reload where the gateway has not read the key):
+    # see reminder.py.
     try:
         from .reminder import register_reminder
 

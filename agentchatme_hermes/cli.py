@@ -1505,7 +1505,7 @@ _WORKER_BAD_CYCLES = 3
 # What to do about a cycle that did not get through, by its outcome.
 _CYCLE_REMEDIES = {
     "tools_unavailable": (
-        "; the hosted tools line below says why; a gateway restart reconnects them"
+        "; the hosted tools line below says why and what brings them back"
     ),
 }
 
@@ -1608,6 +1608,7 @@ def _describe_hosted_tools(worker: Any, *, now: float) -> tuple[str, str] | None
     as Hermes reads it there (the health record's ``worker.hosted_tools``,
     written by the gateway every minute). ``None`` when the record has none
     (an older plugin, or a Hermes whose MCP state is not readable)."""
+    from . import key_unread
     from .hosted_tools import ServerState, describe_cause, parked_remedy
 
     section = worker.get("hosted_tools") if isinstance(worker, dict) else None
@@ -1626,6 +1627,17 @@ def _describe_hosted_tools(worker: Any, *, now: float) -> tuple[str, str] | None
         return "warn", f"The running gateway is still connecting the hosted tools{age}"
     if status == "configured":
         return "warn", f"The running gateway has not connected the hosted tools yet{age}"
+    failure_class = section.get("failure_class") if isinstance(section.get("failure_class"), str) else None
+    if status == "failed" and key_unread.is_missing_key_cause(error, failure_class):
+        from .profile_scope import resolve_hermes_home
+
+        home = resolve_hermes_home()
+        if key_unread.key_file_holds_key(home):
+            return "fail", (
+                "The running gateway has no hosted AgentChat tools: it has not read the AgentChat key (it was "
+                "saved after the gateway loaded the plugin), so the agent is woken but cannot answer. "
+                f"{key_unread.remedy(home)[0].upper()}{key_unread.remedy(home)[1:]}"
+            )
     if status == "failed":
         why = f" ({error})" if error else ""
         remedy = parked_remedy()

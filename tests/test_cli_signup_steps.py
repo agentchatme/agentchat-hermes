@@ -558,7 +558,7 @@ class TestReturningAgents:
             assert "given to you in the chat: write it alone into a new file" in text
             # The manual's handle rule (skill.md "Pick a handle", 2.4.38+): propose one, ask once.
             assert "propose one from your own name or what you do and ask once, together with the email" in text
-            assert "3-30 chars, starting with a letter (no underscores)" in text
+            assert "3-30 chars, starting with a letter (no underscores, no trailing or doubled hyphens)" in text
 
     def test_the_wizard_in_an_agents_terminal_names_login_and_recover(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

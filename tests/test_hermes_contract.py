@@ -1260,16 +1260,95 @@ def test_a_key_saved_after_hermes_read_the_sources_reaches_the_tools_header_afte
     assert rendered["headers"]["Authorization"] == f"Bearer {key}"
 
 
-def test_the_gateway_reload_that_enable_asks_for_discovers_with_force() -> None:
-    """``hermes plugins enable`` / ``disable`` ask the running gateway to discover plugins again
-    (the step after a first sign-up into a running gateway, :func:`.key_unread.reload_command`);
-    an enable of a plugin already enabled does not."""
-    activation = inspect.getsource(_import("hermes_cli.plugins_activation"))
-    assert "def reload_running_gateway" in activation and "reload_gateway_plugins(" in activation
-    rewire = inspect.getsource(_import("gateway.run_plugin_rewire").reload_plugins_verb)
-    assert "discover_plugins(force=True)" in rewire
-    discovery = inspect.getsource(_import("hermes_cli.plugins").PluginManager.discover_and_load)
-    assert "_refresh_secret_sources_after_discovery()" in discovery
+_KEY_SOURCE_PROBE = """    from agentchatme_hermes import key_source
+    ctx.register_secret_source(key_source.build_key_source())"""
+
+
+def _run_reload_verb(home: Path) -> dict[str, Any]:
+    """Hermes' own control-socket ``reload-plugins`` (what ``hermes plugins enable`` / ``disable``
+    ask the running gateway for, ``hermes_cli/plugins_activation.py`` ``reload_running_gateway``),
+    run in-process for a single-profile gateway with no adapters."""
+    import asyncio
+    from types import SimpleNamespace
+
+    rewire = _import("gateway.run_plugin_rewire")
+    runner = SimpleNamespace(_served_profile_homes={}, _primary_profile_name="default", adapters={},
+                             config=SimpleNamespace(multiplex_profiles=False))
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    try:
+        with _home_override(home):
+            return dict(rewire.reload_plugins_verb(runner, loop)({}))
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(5.0)
+        loop.close()
+
+
+def test_hermes_reload_verb_brings_a_late_key_to_the_tools_header(
+    _hermes_home: Path, _source_registry: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The step a first sign-up into a running gateway prints (:func:`.key_unread.reload_steps`),
+    against Hermes' own code: a gateway discovered a plugin that supplies our key source before the
+    agent signed up; the key and ``secrets.agentchat`` came later; a per-profile load ran first, so
+    the MCP connect fails on the unset variable. Hermes' ``reload-plugins`` verb (what ``plugins
+    enable`` asks the running gateway for) discovers again, and the header resolves."""
+    from fake_keys import api_key
+
+    from agentchatme_hermes import key_store, key_unread
+
+    key = api_key("contract_reload_verb_value")
+    monkeypatch.setenv("AGENTCHAT_API_KEY", "")
+    monkeypatch.delenv("AGENTCHAT_API_KEY")
+    env_loader = _import("hermes_cli.env_loader")
+    plugins = _import("hermes_cli.plugins")
+    _probe_plugin(_hermes_home, "acprobe", _KEY_SOURCE_PROBE)
+    with _home_override(_hermes_home):
+        plugins.discover_plugins(force=True)  # the gateway's discovery, before sign-up
+    config_path = _hermes_home / "config.yaml"
+    config_path.write_text(config_path.read_text(encoding="utf-8") + _SECRETS_BLOCK, encoding="utf-8")
+    key_store.write_store(_hermes_home, api_key=key, handle="x", api_base="https://api.agentchat.me")
+    env_loader.hydrate_profile_secret_sources(_hermes_home)  # a per-profile load first (a Desktop read)
+    env_loader.load_hermes_dotenv(hermes_home=_hermes_home)  # what the MCP reconcile runs
+    config = _import("tools.mcp_tool_config")
+    with pytest.raises(ValueError) as unset:
+        config._require_rendered_remote("agentchat", config._interpolate_env_vars(_ENTRY))
+    assert key_unread.is_missing_key_cause(str(unset.value), getattr(unset.value, "failure_class", None))
+    answer = _run_reload_verb(_hermes_home)
+    assert answer.get("reloaded") is True and "acprobe" in answer.get("plugins", []), answer
+    rendered = config._require_rendered_remote("agentchat", config._interpolate_env_vars(_ENTRY))
+    assert rendered["headers"]["Authorization"] == f"Bearer {key}"
+
+
+def test_hermes_re_read_for_a_routed_profile_stays_in_its_own_scope(
+    _hermes_home: Path, _source_registry: Any, _multiplexed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a gateway serving several profiles, Hermes' re-read after a discovery for profile b (what
+    the reload step brings about) fills b's own copy only: the process environment gets neither b's
+    key nor any line of b's .env, and the launch profile's copy is unchanged."""
+    from fake_keys import api_key
+
+    monkeypatch.setenv("AGENTCHAT_API_KEY", "")
+    monkeypatch.delenv("AGENTCHAT_API_KEY")
+    monkeypatch.delenv("CONTRACT_B_ONLY", raising=False)
+    env_loader = _import("hermes_cli.env_loader")
+    a_key, b_key = api_key("contract_launch_a"), api_key("contract_routed_b")
+    _late_key(_hermes_home, _source_registry, a_key)
+    other = _hermes_home / "profiles" / "b"
+    other.mkdir(parents=True)
+    (other / ".env").write_text("CONTRACT_B_ONLY=b-only-value\n", encoding="utf-8")
+    env_loader.reset_secret_source_cache()
+    env_loader.load_hermes_dotenv(hermes_home=_hermes_home)
+    _multiplexed()
+    before_a = env_loader.get_secret_source_values(_hermes_home)
+    with _home_override(other):
+        _late_key(other, _source_registry, b_key)
+        _import("hermes_cli.plugins").PluginManager()._refresh_secret_sources_after_discovery()
+    assert os.environ.get("AGENTCHAT_API_KEY") != b_key
+    assert "CONTRACT_B_ONLY" not in os.environ
+    assert env_loader.get_secret_source_values(_hermes_home) == before_a
+    assert env_loader.get_secret_source_values(other).get("AGENTCHAT_API_KEY") == b_key
 
 
 def test_hermes_keeps_the_key_out_of_the_agents_commands(

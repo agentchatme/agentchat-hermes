@@ -158,10 +158,13 @@ up loaded the plugin with no key. AgentChat itself starts there by itself within
 key file), but Hermes reads a profile's secret sources, this plugin's key file among them, once per process, so the
 AgentChat tools' `${AGENTCHAT_API_KEY}` can stay unread in that gateway (we saw it in Hermes Desktop, where a session
 read marks the profile read first). Hermes reads the sources again after every plugin discovery, and its own `hermes
-plugins disable agentchat && hermes plugins enable agentchat` make the running gateway discover the plugin again now,
-without a restart and without stopping a turn. The sign-up prints that step when a gateway may be running (`hermes -p
-NAME …` for another profile), and whoever runs the sign-up runs it. Where the AgentChat tools still fail on the unset
-variable, the gateway log and `hermes agentchat doctor` say so with the same step, or a gateway restart.
+plugins disable agentchat`, then `hermes plugins enable agentchat`, make the running gateway discover the plugin again
+now, without a restart and without stopping a turn. The sign-up prints that step when a gateway may be running, and
+whoever runs the sign-up runs it. Where the AgentChat tools still fail on the unset
+variable (the step was skipped), the person's `/agentchat allow`, the once-a-day reminder, the setup line, the gateway
+log and `hermes agentchat doctor` say so with the same step, or a gateway restart. The step is two commands (`&&` does
+not parse in Windows PowerShell 5.1), always with `-p <profile>` (a sticky active profile would point them elsewhere);
+if `enable` does not say the plugin is enabled, run it again until it does.
 
 **A first install into a running gateway on Hermes v0.23.4 or earlier needs one restart, and it is the person's.**
 Through Hermes v0.23.4, Hermes installs the plugin's Python dependency after that gateway started and never switches a
@@ -176,9 +179,10 @@ within a minute of its key.
 terminal chat, the desktop app, Telegram, Discord, Slack, …; never a cron job, a subagent, the API server, a webhook or
 AgentChat's own turns), at most once a day per profile, the agent is asked to tell its person in one line that it cannot
 use AgentChat until they send `/agentchat allow`; Don't allow stops it (a Hermes `pre_llm_call` hook). Allowed, but the
-gateway still needs its restart and none is under way (Windows, a failed one): the reminder asks the person for that
-restart. It never starts one, and it is not given where the person cannot act on it (a package-managed config, a
-hand-written tools entry).
+gateway still needs its restart (a first install Hermes v0.23.4 or earlier cannot load): the reminder asks the person
+for that restart, in their surface's words. Allowed, but the gateway has not read the key (the reload after sign-up was
+skipped): the agent is asked to run Hermes' own `plugins disable` / `enable` itself. It never restarts anything, and it
+is not given where the person cannot act on it (a package-managed config, a hand-written tools entry).
 
 In an agent's terminal the plugin's output names "this profile's key file", not its path: an agent repeats a path in
 its reply, and Hermes' gateway attaches a file whose bare path a reply names (its delivery denylist covers Hermes' own

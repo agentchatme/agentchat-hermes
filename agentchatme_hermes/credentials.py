@@ -100,12 +100,12 @@ def reload_line(home: Path) -> str:
     Hermes' own live load of the plugin reads the key for the hosted tools (:mod:`.key_unread`).
     The one who reads it runs it (an agent in its terminal, or the person at theirs); it stops no
     turn."""
-    from .key_unread import reload_command
+    from .key_unread import reload_steps
 
     return (
         "A running gateway that serves this profile starts AgentChat for it by itself within about a minute. "
-        f"So that it also reads the new key for the AgentChat tools, run `{reload_command(home)}` now: Hermes "
-        "loads the plugin again (no restart, no turn stops)."
+        f"So that it also reads the new key for the AgentChat tools, now {reload_steps(home)}: Hermes loads "
+        "the plugin again (no restart, no turn stops)."
     )
 # The gateway that runs started before the plugin's dependency was installed
 # (a first install into a running gateway): Hermes through v0.23.4 never switches

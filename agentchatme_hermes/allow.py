@@ -1247,6 +1247,10 @@ def _read_command(raw_args: str, *, scope: ProfileScope) -> str | _Question:
     if switch.awaits_restart is not None:
         return status
     if switch.by_tier:
+        if _key_unread(home, api_base):
+            from .key_unread import for_the_person
+
+            return f"AgentChat tools are already allowed for {agent}, but {for_the_person(home)}.{note}"
         return f"AgentChat tools are already allowed for {agent}.{note}"
     if switch.state == "applying":
         if is_hermes_gateway_process():
@@ -1284,6 +1288,13 @@ def restart_after_yes(home: Path, *, outcome: str | None = None) -> str | None:
     return None
 
 
+def _key_unread(home: Path, api_base: str) -> bool:
+    """The gateway failed the hosted tools for a key it has not read (:mod:`.key_unread`)."""
+    from .key_unread import gateway_has_not_read_key
+
+    return gateway_has_not_read_key(home, api_base=api_base)
+
+
 def _written_answer(decision: Decision, *, scope: ProfileScope, agent: str) -> str:
     """The answer written, and how it comes into use: after a yes that needs a restart, the
     restart (:func:`restart_after_yes`)."""
@@ -1304,6 +1315,13 @@ def _written_answer(decision: Decision, *, scope: ProfileScope, agent: str) -> s
         if step.outcome == "applying" and is_hermes_gateway_process():
             start_completion(scope, api_base=api_base)
         return f"AgentChat tools allowed for {agent}. {restart}{note}"
+    if _key_unread(scope.home, api_base):
+        # Hermes failed the entry already for the unset variable: no wait helps, the step does.
+        from .key_unread import for_the_person
+
+        if step.outcome == "applying" and is_hermes_gateway_process():
+            start_completion(scope, api_base=api_base)
+        return f"AgentChat tools allowed for {agent}, but {for_the_person(scope.home)}.{note}"
     if step.outcome == "applying":
         if is_hermes_gateway_process():
             start_completion(scope, api_base=api_base)

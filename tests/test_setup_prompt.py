@@ -49,7 +49,7 @@ class TestText:
         assert "`hermes agentchat register --email <email> --handle <handle>`" in text
         assert "`hermes agentchat register --code <code>`" in text
         assert "never over HTTP" in text and "/agentchat allow" in text
-        assert "never open, print or ask for an AgentChat key file" in text
+        assert "never open, print or ask for any AgentChat key file" in text
 
     def test_a_waiting_sign_up_names_the_command_that_finishes_it(self) -> None:
         _waiting()
@@ -118,3 +118,20 @@ class TestRegistration:
                 raise ValueError("system prompt section 'agentchat.setup' is already registered")
 
         assert setup_prompt.register_setup_section(Refusing(), ProfileScope.capture(profile_home())) is False
+
+
+class TestBudget:
+    """Hermes drops a section over its budget (``plugins_dispatch``); profile names may be 64 characters."""
+
+    def test_a_64_character_profile_keeps_the_section_within_budget(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from pathlib import Path
+
+        from agentchatme_hermes import config, placement
+
+        home = Path(__import__("os").environ["HERMES_HOME"])
+        monkeypatch.setattr(config, "cli_prefix", lambda home: "hermes -p " + "a" * 64 + " agentchat")
+        for cannot_load in (False, True):
+            monkeypatch.setattr(placement, "gateway_cannot_load", lambda home, _c=cannot_load: _c)
+            text = setup_prompt.section_text(home, api_base="https://api.agentchat.me")
+            assert 0 < len(text) <= setup_prompt.MAX_CHARS
+            assert text.startswith(setup_prompt.NOT_SET_UP_BRIEF.format(cmd="hermes -p " + "a" * 64 + " agentchat"))

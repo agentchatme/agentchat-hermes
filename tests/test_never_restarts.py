@@ -32,6 +32,29 @@ def test_no_signal_is_sent_and_no_process_killed() -> None:
     assert offenders == []
 
 
+def test_no_process_is_started() -> None:
+    """The package starts no process at all (it uses none): no ``subprocess``, ``os.system``,
+    ``os.popen``, ``os.exec*``, ``os.spawn*`` or ``os.posix_spawn*``. Anything it wants run, a
+    person or the agent runs from Hermes' own commands, as words the plugin says."""
+    offenders = []
+    for path, tree in _sources():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import) and any(alias.name.split(".")[0] in ("subprocess", "pty") for alias in node.names):
+                offenders.append(f"{path.name}:{node.lineno} import")
+            if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in ("subprocess", "pty"):
+                offenders.append(f"{path.name}:{node.lineno} from-import")
+            if (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "os"
+                and (node.attr in ("system", "popen", "fork", "forkpty") or node.attr.startswith(("exec", "spawn", "posix_spawn")))
+            ):
+                offenders.append(f"{path.name}:{node.lineno} os.{node.attr}")
+            if isinstance(node, ast.Name) and node.id == "Popen":
+                offenders.append(f"{path.name}:{node.lineno} Popen")
+    assert offenders == []
+
+
 def test_no_gateway_lifecycle_command_is_run() -> None:
     """Strings naming a lifecycle command appear only in words said to a person, never in a
     command line the plugin builds (a list of argv items)."""
