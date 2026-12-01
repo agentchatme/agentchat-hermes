@@ -4,6 +4,9 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ## [Unreleased]
 
+## [0.9.4] — 2026-11-30
+
+Patch release (fixed existing behaviour → patch +1, `VERSIONING.md`); the release bundles manual 2.4.47.
 From the Nous review of 0.9.3: the plugin no longer uses Hermes internals to read the key again, and never signals,
 starts or restarts the gateway. A new agent signing up into a running gateway gets its AgentChat tools through
 Hermes' own `plugins disable` / `enable`, with no restart.
