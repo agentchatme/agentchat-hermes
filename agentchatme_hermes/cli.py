@@ -334,6 +334,7 @@ def _wizard_without_a_person() -> int:
     _printline(f"  1. {signup_steps.start_line('register', cmd)}  (sends a code to that email)")
     _printline(f"  2. {cmd} register --code <code>")
     _printline(signup_steps.HANDLE_ADVICE)
+    _printline(signup_steps.RUN_AS_PRINTED)
     _printline(
         "Then run the command the sign-up prints last, if any; the person allows the AgentChat tools once by "
         "sending /agentchat allow in a chat with the agent: ask them, then end your turn (their message reaches "
@@ -432,8 +433,8 @@ LOGIN_IN_AGENT_TERMINAL = (
     "`{cmd} login --api-key-file <file>` with that file, without opening it. Key given to you in the "
     "chat: write it alone into a new file with your file tool, run the same command with that file, "
     "then delete the file. Never read or print the key. Lost the key: "
-    "`{cmd} recover --email <email> --handle <handle>`, then `{cmd} recover --code <code>`."
-)
+    "`{cmd} recover --email <email> --handle <handle>`, then `{cmd} recover --code <code>`. "
+) + signup_steps.RUN_AS_PRINTED
 
 
 class _KeyInputError(Exception):
@@ -602,7 +603,8 @@ def _start_register_step(given: dict[str, Any]) -> int:
             f"Missing {' and '.join(missing)}.{advice} Sign-up here runs one step per command: "
             f"{signup_steps.start_line('register', cmd)} sends the code, then "
             f"{cmd} register --code <code> finishes. Already have an account? Don't sign up again: "
-            f"{cmd} login --api-key-file <file with the key>, without opening the file."
+            f"{cmd} login --api-key-file <file with the key>, without opening the file. "
+            f"{signup_steps.RUN_AS_PRINTED}"
         )
     return _start_step("register", given)
 

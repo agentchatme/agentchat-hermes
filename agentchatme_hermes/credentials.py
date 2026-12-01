@@ -101,11 +101,12 @@ def reload_line(home: Path, *, agent: bool) -> str:
     The one who reads it runs it (an agent in its terminal, ``agent``, or the person at theirs);
     it stops no turn."""
     from .key_unread import reload_steps
+    from .signup_steps import RUN_AS_PRINTED
 
     return (
         "A running gateway that serves this profile starts AgentChat for it by itself within about a minute. "
         f"So that it also reads the new key for the AgentChat tools, now {reload_steps(home, agent=agent)}: "
-        "Hermes loads the plugin again (no restart, no turn stops)."
+        "Hermes loads the plugin again (no restart, no turn stops)." + (f" {RUN_AS_PRINTED}" if agent else "")
     )
 # The gateway that runs started before the plugin's dependency was installed
 # (a first install into a running gateway): Hermes through v0.23.4 never switches

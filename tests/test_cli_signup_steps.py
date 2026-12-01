@@ -29,7 +29,8 @@ from agentchatme_hermes.cli import _EXIT_API_ERR, _EXIT_ARG_ERR, _EXIT_OK
 _KEY = api_key("steps_00000000000000")
 _FINISH = (
     "Then finish with: hermes -p default agentchat register --code <code> (the code from that email: read it "
-    "if you can, or ask your person for it)."
+    "if you can, or ask your person for it). These commands never print the AgentChat key: run them exactly "
+    "as printed, never piped through a filter or wrapped in another program."
 )
 
 
@@ -582,3 +583,59 @@ class TestReturningAgents:
         assert "login --api-key-file <file with the key>, without opening the file" in out
         assert "recover --email <email> --handle <handle>" in out
         assert "propose one from your own name or what you do and ask once, together with the email" in out
+
+
+
+class TestRunAsPrinted:
+    """Founder's Mac terminal (2026-12-01) and Desktop (2026-11-29): told never to print a key, an
+    agent wrapped `register --code` in a `python3 -c` filter, and Hermes stopped it with its
+    dangerous-command approval. Every place that gives the agent our commands says they never
+    print the key and are run exactly as printed."""
+
+    def test_the_line_is_short_and_says_both_things(self) -> None:
+        line = signup_steps.RUN_AS_PRINTED
+        assert len(line) <= 140
+        assert "never print the AgentChat key" in line
+        assert "exactly as printed, never piped through a filter or wrapped in another program" in line
+
+    def test_the_setup_line_in_every_state_that_names_a_command(self, tmp_path: Path) -> None:
+        from agentchatme_hermes import setup_prompt
+
+        cmd = "hermes -p default agentchat"
+        waiting = signup_steps.Pending(kind="register", flow={}, api_base="https://x", handle="alice")
+        for text in (
+            setup_prompt.NOT_SET_UP.format(cmd=cmd),
+            setup_prompt.NOT_SET_UP_BRIEF.format(cmd=cmd),
+            setup_prompt.WAITING.format(waiting=signup_steps.waiting_line(waiting, cmd)),
+        ):
+            assert signup_steps.RUN_AS_PRINTED in text
+            assert len(text) <= setup_prompt.MAX_CHARS
+
+    def test_after_install(self) -> None:
+        after_install = (Path(cli.__file__).parent.parent / "after-install.md").read_text(encoding="utf-8")
+        assert signup_steps.RUN_AS_PRINTED in after_install
+
+    def test_the_sign_up_login_and_recover_output_the_agent_reads(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # The code sent: the command that finishes (register and recover alike).
+        assert signup_steps.RUN_AS_PRINTED in signup_steps.finish_line("register", "hermes -p default agentchat")
+        assert signup_steps.RUN_AS_PRINTED in signup_steps.finish_line("recover", "hermes -p default agentchat")
+        # Login in an agent's terminal, and a start missing its flags.
+        assert signup_steps.RUN_AS_PRINTED in cli.LOGIN_IN_AGENT_TERMINAL
+        _Steps(monkeypatch)
+        assert cli._dispatch_register(_ns(email="a@b.co")) == _EXIT_ARG_ERR
+        assert signup_steps.RUN_AS_PRINTED in capsys.readouterr().err
+        # `hermes agentchat` in an agent's terminal prints the steps.
+        assert cli._dispatch_wizard(_ns()) == _EXIT_OK
+        assert signup_steps.RUN_AS_PRINTED in capsys.readouterr().out
+
+    def test_the_reload_step_for_the_agent_and_never_for_the_person(self, tmp_path: Path) -> None:
+        from agentchatme_hermes import credentials, key_unread
+
+        assert signup_steps.RUN_AS_PRINTED in credentials.reload_line(tmp_path, agent=True)
+        assert signup_steps.RUN_AS_PRINTED in key_unread.for_the_agent(tmp_path)
+        assert signup_steps.RUN_AS_PRINTED in key_unread.remedy(tmp_path, agent=True)
+        assert signup_steps.RUN_AS_PRINTED not in credentials.reload_line(tmp_path, agent=False)
+        assert signup_steps.RUN_AS_PRINTED not in key_unread.for_the_person(tmp_path)
+        assert signup_steps.RUN_AS_PRINTED not in key_unread.remedy(tmp_path, agent=False)

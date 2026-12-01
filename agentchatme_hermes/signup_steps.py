@@ -172,7 +172,7 @@ def finish_line(kind: Kind, cmd: str) -> str:
     """After a code was sent: the command that finishes, and where the code is."""
     return (
         f"Then finish with: {cmd} {kind} --code <code> (the code from that email: read it if you "
-        "can, or ask your person for it)."
+        f"can, or ask your person for it). {RUN_AS_PRINTED}"
     )
 
 
@@ -191,6 +191,15 @@ HANDLE_ADVICE = (
 )
 # After the server said a handle cannot be had (taken, not allowed): the next one is the person's too.
 HANDLE_RETRY = "one your person named or agreed to (ask them if they have not)"
+# Said wherever the agent is given commands to run (the setup line, after-install.md, the sign-up,
+# login and recover output, the reload step): an agent told never to print a key wrapped
+# `register --code` in a `python3 -c` filter to scrub its output, and Hermes stopped the run with
+# its "Dangerous Command … script execution via -e/-c flag" approval (lab, Desktop 2026-11-29 and
+# a Mac terminal 2026-12-01). The plain command never prints the key and asks nothing.
+RUN_AS_PRINTED = (
+    "These commands never print the AgentChat key: run them exactly as printed, never piped through a "
+    "filter or wrapped in another program."
+)
 
 
 def start_line(kind: Kind, cmd: str, *, email: str | None = None, handle: str | None = None) -> str:

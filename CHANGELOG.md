@@ -22,11 +22,16 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 - **The daily reminder is the agent's own words.** It gave the agent a line to say ("in one short line … stops this
   reminder"), and the person got it verbatim ("One short line: I'm @… on AgentChat …"). It now gives the facts, then
   asks the agent to mention them in its own words, with nothing of the note's wording.
+- **Our commands are run as printed.** Told never to print a key, an agent wrapped `register --code` in a `python3 -c`
+  filter, and Hermes stopped it with its dangerous-command approval (Desktop, 2026-11-29; a Mac terminal,
+  2026-12-01). The setup line, `after-install.md`, the sign-up, login and recover output and the reload step say once
+  that these commands never print the AgentChat key, so they are run exactly as printed, never piped through a filter
+  or wrapped in another program. The setup line's budget is 1800 characters.
 - **A handle is the person's.** The setup line, `after-install.md` and the sign-up output say that a question that
   timed out (Hermes' clarify gives up after 90 s), or a reply that skips the handle, is not "no person to ask": ask
   again before registering, and never say the person chose a handle they did not. After a taken handle, the next one
-  is one the person named or agreed to. The setup line's budget is 1600 characters (Hermes allows 4000), so the full
-  line still fits a profile name of about 30 characters.
+  is one the person named or agreed to (Hermes allows a setup line of up to 4000 characters; ours fits a profile
+  name of about 40).
 
 ### Fixed
 

@@ -94,10 +94,17 @@ def remedy(home: Path, *, agent: bool | None = None) -> str:
         f"or ask your person to {restart_words.how(home=home)}" if agent
         else f"or restart the gateway: {restart_words.how(home=home)}"
     )
+    tail = f". {_run_as_printed()}" if agent else ""
     return (
         f"{reload_steps(home, agent=agent)}: Hermes loads the plugin again and reads the key, with no restart; "
-        f"{restart}"
+        f"{restart}{tail}"
     )
+
+
+def _run_as_printed() -> str:
+    from .signup_steps import RUN_AS_PRINTED
+
+    return RUN_AS_PRINTED
 
 
 # Hermes has the key now, but a connect it failed earlier waits out Hermes' own cooldown (30 s,
@@ -117,7 +124,7 @@ def for_the_agent(home: Path) -> str:
         "plugin), so the gateway cannot connect your AgentChat tools and AgentChat messages that wake you go "
         f"unanswered. In your own terminal, {reload_steps(home, agent=True)}: Hermes loads the plugin again and reads the "
         "key, with no restart and no turn stopped. If you cannot run them, ask your person to "
-        f"{restart_words.how(home=home)}."
+        f"{restart_words.how(home=home)}. {_run_as_printed()}"
     )
 
 
