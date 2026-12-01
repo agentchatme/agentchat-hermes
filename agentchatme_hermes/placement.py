@@ -675,13 +675,13 @@ def _gateway_restart_command(home: Path, label: str, pid: object) -> str:
     such a gateway serves reconnects only Hermes' own adapters, not this
     socket. Only a named profile with a gateway of its own takes `-p`."""
     if label == "default":
-        return "`hermes gateway restart`"
+        return "`hermes -p default gateway restart`"
     host = default_gateway_pid(home)
     if host is not None and host == pid:
-        return "`hermes gateway restart`: the default profile's gateway serves this profile"
+        return "`hermes -p default gateway restart`: the default profile's gateway serves this profile"
     if host is not None:
         return f"`hermes -p {label} gateway restart`: this profile's own gateway"
     return (
-        f"`hermes gateway restart` when the default profile's gateway serves this profile, "
+        f"`hermes -p default gateway restart` when the default profile's gateway serves this profile, "
         f"else `hermes -p {label} gateway restart`"
     )

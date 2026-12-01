@@ -28,7 +28,7 @@ from agentchatme_hermes.cli import _EXIT_API_ERR, _EXIT_ARG_ERR, _EXIT_OK
 
 _KEY = api_key("steps_00000000000000")
 _FINISH = (
-    "Then finish with: hermes agentchat register --code <code> (the code from that email: read it "
+    "Then finish with: hermes -p default agentchat register --code <code> (the code from that email: read it "
     "if you can, or ask your person for it)."
 )
 
@@ -141,7 +141,7 @@ class TestRegisterStart:
         assert cli._dispatch_register(_ns(email="a@b.co")) == _EXIT_ARG_ERR
         err = capsys.readouterr().err
         assert "Missing --handle." in err
-        assert "hermes agentchat register --email <email> --handle <handle> sends the code" in err
+        assert "hermes -p default agentchat register --email <email> --handle <handle> sends the code" in err
         assert "login --api-key-file <file with the key>, without opening the file." in err
         assert wire.requests == []
 
@@ -231,7 +231,7 @@ class TestRegisterCode:
         assert cli._dispatch_register(_ns(code="111111")) == _EXIT_ARG_ERR
         captured = capsys.readouterr()
         assert captured.out.splitlines() == [sw.WRONG_CODE]
-        assert "Run it again with the right code: hermes agentchat register --code <code>" in captured.err
+        assert "Run it again with the right code: hermes -p default agentchat register --code <code>" in captured.err
         waiting = _waiting()
         assert waiting is not None and waiting["flow"]["attempts"] == 1
         assert waiting["flow"]["pending_id"] == "pnd_1"
@@ -247,7 +247,7 @@ class TestRegisterCode:
         serve(monkeypatch, {sw.REGISTER_VERIFY: route()})
         assert cli._dispatch_register(_ns(code="123456")) == _EXIT_API_ERR
         err = capsys.readouterr().err
-        assert "For a new code: hermes agentchat register --email a@b.co --handle alice" in err
+        assert "For a new code: hermes -p default agentchat register --email a@b.co --handle alice" in err
         assert _waiting() is None and run.persisted == []
 
     def test_unreachable_keeps_the_sign_up_waiting(
@@ -268,7 +268,7 @@ class TestRegisterCode:
         assert cli._dispatch_register(_ns(code="123456")) == _EXIT_ARG_ERR
         assert capsys.readouterr().err.strip() == (
             "No sign-up is waiting for a code in this profile. Start with: "
-            "hermes agentchat register --email <email> --handle <handle>"
+            "hermes -p default agentchat register --email <email> --handle <handle>"
         )
         assert wire.requests == []
 
@@ -281,7 +281,7 @@ class TestRegisterCode:
         capsys.readouterr()
         wire = serve(monkeypatch, {})
         assert cli._dispatch_register(_ns(code="123456")) == _EXIT_ARG_ERR
-        assert "finish with hermes agentchat recover --code <code>" in capsys.readouterr().err
+        assert "finish with hermes -p default agentchat recover --code <code>" in capsys.readouterr().err
         assert wire.requests == []
 
     @pytest.mark.parametrize(
@@ -317,7 +317,7 @@ class TestRegisterCode:
         captured = capsys.readouterr()
         assert captured.out.splitlines() == ["Something went wrong."]
         assert "Nothing was saved." in captured.err
-        assert "hermes agentchat recover --email a@b.co --handle alice" in captured.err
+        assert "hermes -p default agentchat recover --email a@b.co --handle alice" in captured.err
         assert "register --email" not in captured.err and "different" not in captured.err
         assert _waiting() is None and run.persisted == []
 
@@ -330,7 +330,7 @@ class TestRegisterCode:
         serve(monkeypatch, {sw.REGISTER_VERIFY: api_error(409, "HANDLE_TAKEN", "The handle @alice is taken.", details)})
         assert cli._dispatch_register(_ns(code="123456")) == _EXIT_ARG_ERR
         err = capsys.readouterr().err
-        assert "Start again with a different --handle: hermes agentchat register --email a@b.co --handle <handle>" in err
+        assert "Start again with a different --handle: hermes -p default agentchat register --email a@b.co --handle <handle>" in err
         assert _waiting() is None
 
     def test_set_up_meanwhile_the_code_does_not_replace_that_agent(
@@ -435,7 +435,7 @@ class TestRecoverSteps:
         monkeypatch.setattr(allow, "stdin_is_tty", lambda: True)  # a PTY: still no prompt
         wire = serve(monkeypatch, {})
         assert cli._dispatch_recover(_ns(email="a@b.co")) == _EXIT_ARG_ERR
-        assert "re-run with: hermes agentchat recover --handle <handle> --email <email>" in capsys.readouterr().err
+        assert "re-run with: hermes -p default agentchat recover --handle <handle> --email <email>" in capsys.readouterr().err
         assert wire.requests == []
 
     def test_several_agents_on_the_email_are_listed(
@@ -460,8 +460,8 @@ class TestTheOtherCommands:
         assert cli._dispatch_wizard(_ns()) == _EXIT_OK
         out = capsys.readouterr().out
         assert cli.NO_WIZARD_HERE in out
-        assert "1. hermes agentchat register --email <email> --handle <handle>" in out
-        assert "2. hermes agentchat register --code <code>" in out
+        assert "1. hermes -p default agentchat register --email <email> --handle <handle>" in out
+        assert "2. hermes -p default agentchat register --code <code>" in out
         assert "/agentchat allow" in out
 
     def test_the_wizard_names_the_code_a_sign_up_waits_for(
@@ -472,7 +472,7 @@ class TestTheOtherCommands:
         assert cli._dispatch_wizard(_ns()) == _EXIT_OK
         assert capsys.readouterr().out.strip() == (
             "A sign-up for @alice is waiting for its emailed code: finish with "
-            "hermes agentchat register --code <code>."
+            "hermes -p default agentchat register --code <code>."
         )
 
     def test_the_wizard_in_a_profile_set_up_shows_its_status(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -521,12 +521,12 @@ class TestReturningAgents:
         wire = serve(monkeypatch, {})
         assert cli._dispatch_login(argparse.Namespace(api_key_file=None, api_key=None)) == _EXIT_ARG_ERR
         err = capsys.readouterr().err
-        assert "hermes agentchat login --api-key-file <file>" in err and "then delete the file" in err
+        assert "hermes -p default agentchat login --api-key-file <file>" in err and "then delete the file" in err
         # A key already in a file goes in unopened; only a key given in the chat is written to one.
         assert "Key already in a file" in err and "without opening it" in err
         assert "Key given to you in the chat: write it alone into a new file" in err
         assert "Never read or print the key." in err
-        assert "hermes agentchat recover --email <email> --handle <handle>" in err
+        assert "hermes -p default agentchat recover --email <email> --handle <handle>" in err
         assert wire.requests == []
 
     def test_login_from_a_file_in_an_agents_terminal_saves_and_places(
@@ -545,7 +545,7 @@ class TestReturningAgents:
     def test_every_route_an_agent_reads_names_both_doors(self) -> None:
         from agentchatme_hermes import setup_prompt
 
-        line = setup_prompt.NOT_SET_UP.format(cmd="hermes agentchat")
+        line = setup_prompt.NOT_SET_UP.format(cmd="hermes -p default agentchat")
         after_install = (Path(cli.__file__).parent.parent / "after-install.md").read_text(encoding="utf-8")
         for text in (line, after_install):
             assert "register --email <email> --handle <handle>" in text

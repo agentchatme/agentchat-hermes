@@ -151,7 +151,7 @@ class TestWait:
         assert sum(clock.sleeps) == pytest.approx(2.0)
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == 1 and "not started" in warnings[0].getMessage()
-        assert "hermes agentchat doctor" in warnings[0].getMessage()
+        assert "hermes -p default agentchat doctor" in warnings[0].getMessage()
 
     def test_stopped_ends_the_hold(self, caplog: pytest.LogCaptureFixture) -> None:
         import threading
@@ -306,6 +306,8 @@ class TestParked:
         said: list[Path] = []
         monkeypatch.setattr(key_unread, "say_unread", said.append)
         monkeypatch.setattr(key_unread, "key_file_holds_key", lambda home: True)
+        monkeypatch.setattr(key_unread, "source_is_ours", lambda: True)
+        monkeypatch.setattr(key_unread, "hermes_reads_key", lambda home: False)
         monkeypatch.setattr(profile_scope, "resolve_hermes_home", lambda: tmp_path)
         clock = _Clock()
         assert hosted_tools.wait_for_hosted_tools(timeout_s=1.0, poll_s=0.5, sleep=clock.sleep, now=clock.now) is False
@@ -317,7 +319,7 @@ class TestParked:
 
     def test_missing_entry_and_other_states_name_their_cause(self) -> None:
         S = hosted_tools.ServerState
-        assert "not allowed yet — /agentchat allow in a chat with the agent, or `hermes agentchat allow`, adds it" in hosted_tools.describe_cause(S("missing"))
+        assert "not allowed yet — /agentchat allow in a chat with the agent, or `hermes -p default agentchat allow`, adds it" in hosted_tools.describe_cause(S("missing"))
         assert "disabled" in hosted_tools.describe_cause(S("disabled"))
         assert "still connecting" in hosted_tools.describe_cause(S("connecting"))
         assert "mcp SDK" in hosted_tools.describe_cause(None)
@@ -352,7 +354,7 @@ class TestDoctorLines:
         assert "the agent is woken but cannot answer" in line
         assert "Hermes probes it again on its own after 5 minutes" in line
         assert line.endswith(hosted_tools.parked_remedy()[1:])
-        assert "or run `hermes gateway restart` in a terminal" in line and "/reload-mcp" not in line
+        assert "or run `hermes -p default gateway restart` in a terminal" in line and "/reload-mcp" not in line
 
     def test_a_record_from_an_older_release_still_reads(self) -> None:
         level, line = self._line({"status": "failed", "error": None, "reconnect": {"requests": 2, "asked_ago_s": 4.0}}) or ("", "")

@@ -134,9 +134,7 @@ def _live_texts_on(home: Path) -> str:
     named profile (without ``-p`` it would set the default profile's)."""
     from .profile_scope import profile_label
 
-    label = profile_label(home)
-    flag = "" if label == "default" else f"-p {label} "
-    return f"hermes {flag}config set plugins.entries.agentchat.settings.live_texts true"
+    return f"hermes -p {profile_label(home)} config set plugins.entries.agentchat.settings.live_texts true"
 
 
 _EXIT_OK = 0
@@ -1047,24 +1045,25 @@ def _dispatch_doctor(args: argparse.Namespace) -> int:
         installed = None if catalog else git_install(loaded)
         clone = catalog or git_install_phrase(installed)
         listed = ", ".join(str(path) for path in directory_copies)
-        removals = " and ".join(f"`hermes plugins remove {path.name}`" for path in directory_copies)
+        hermes = f"hermes -p {profile_label(hermes_home)}"  # named: a sticky active profile is ignored
+        removals = " and ".join(f"`{hermes} plugins remove {path.name}`" for path in directory_copies)
         if pip_version is not None:
             warn(
                 f"{len(directory_copies) + 1} agentchat plugins in this profile: the directory "
                 f"plugin{'s' if len(directory_copies) > 1 else ''} at {listed} ({clone}) and "
                 f"agentchatme-hermes {pip_version} from pip. Hermes loads {loaded} and drops the "
                 "same-named pip entry point, so the pip package never runs and installing a newer "
-                f"one changes nothing. To keep pip: {removals}, then `hermes plugins enable "
+                f"one changes nothing. To keep pip: {removals}, then `{hermes} plugins enable "
                 "agentchat` (removing a plugin also takes it off plugins.enabled, and the pip copy "
-                "has the same name), then `hermes gateway restart`"
+                "has the same name), then `hermes -p default gateway restart`"
             )
         elif len(directory_copies) > 1:
             warn(
                 f"{len(directory_copies)} agentchat directory plugins in this profile: {listed}. "
                 f"Hermes loads {loaded}; the others are dead copies (a backup under plugins/ "
                 "shadows the real plugin by name). Remove the ones you do not want with "
-                "`hermes plugins remove <directory>`, then `hermes plugins enable agentchat` and "
-                "`hermes gateway restart`"
+                f"`{hermes} plugins remove <directory>`, then `{hermes} plugins enable agentchat` and "
+                "`hermes -p default gateway restart`"
             )
         else:
             ok(f"installed as a directory plugin at {loaded} ({clone})")
@@ -1629,14 +1628,21 @@ def _describe_hosted_tools(worker: Any, *, now: float) -> tuple[str, str] | None
         return "warn", f"The running gateway has not connected the hosted tools yet{age}"
     failure_class = section.get("failure_class") if isinstance(section.get("failure_class"), str) else None
     if status == "failed" and key_unread.is_missing_key_cause(error, failure_class):
+        from .hosted_tools import SOURCE_OFF_WORDS
         from .profile_scope import resolve_hermes_home
 
         home = resolve_hermes_home()
+        key_read = section.get("key_read")
         if key_unread.key_file_holds_key(home):
+            head = "The running gateway has no hosted AgentChat tools"
+            if not key_unread.source_is_ours():
+                return "fail", f"{head}: {SOURCE_OFF_WORDS} (the secrets.agentchat line above says what to do)"
+            if key_read is True:
+                return "warn", f"{head} yet: it failed them before it had the key. {key_unread.RETRY_WORDS}{age}"
+            remedy = key_unread.remedy(home)
             return "fail", (
-                "The running gateway has no hosted AgentChat tools: it has not read the AgentChat key (it was "
-                "saved after the gateway loaded the plugin), so the agent is woken but cannot answer. "
-                f"{key_unread.remedy(home)[0].upper()}{key_unread.remedy(home)[1:]}"
+                f"{head}: it has not read the AgentChat key (it was saved after the gateway loaded the plugin), "
+                f"so the agent is woken but cannot answer. {remedy[0].upper()}{remedy[1:]}"
             )
     if status == "failed":
         why = f" ({error})" if error else ""
@@ -2221,8 +2227,8 @@ def _doctor_texts_checks(
     elif other:
         warn(
             "texts: live_texts is off, but the running gateway started with it on (or runs a release before "
-            "0.7.0), so it still uses the served manual and identity line — restart it (`hermes gateway "
-            "restart`) to use this release's"
+            f"0.7.0), so it still uses the served manual and identity line — restart it ({_restart_how()}) to use "
+            "this release's"
         )
     elif mode.problem is not None:
         pass  # said above
@@ -3299,7 +3305,7 @@ def _git_copies_line(hermes_home: Path) -> str | None:
 
     def steps(home: Path) -> str:
         label = profile_label(home)
-        flag = "" if label == "default" else f" -p {label}"
+        flag = f" -p {label}"  # named, default included: a sticky active profile is ignored
         return f"`hermes{flag} plugins remove agentchat`, then `hermes{flag} plugins enable agentchat`"
 
     return (
@@ -3427,7 +3433,7 @@ def _catalog_install_line(directory: Path, hermes_home: Path) -> str | None:
         return None
     sha = sha.lower() if isinstance(sha, str) else ""
     label = profile_label(hermes_home)
-    flag = "" if label == "default" else f" -p {label}"
+    flag = f" -p {label}"  # named, default included: a sticky active profile is ignored
     return (
         "from the Hermes plugin catalog"
         + (f" at {sha[:8]}" if _COMMIT_SHA.fullmatch(sha) else "")

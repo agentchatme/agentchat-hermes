@@ -271,9 +271,9 @@ def test_the_setup_line_is_rendered_into_a_new_sessions_prompt_until_setup_is_do
         assert setup_prompt.register_setup_section(ctx, ProfileScope.capture(_hermes_home)) is True
         rendered = _plugin_manager.render_system_prompt_sections({"session_id": "s", "platform": "cli"})
         texts = {item.id: item.content for item in rendered}
-        assert texts.get(setup_prompt.SECTION_ID) == setup_prompt.NOT_SET_UP.format(cmd="hermes agentchat")
+        assert texts.get(setup_prompt.SECTION_ID) == setup_prompt.NOT_SET_UP.format(cmd="hermes -p default agentchat")
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(setup_prompt, "section_text", lambda home, *, api_base: "")
+            patch.setattr(setup_prompt, "section_text", lambda home, *, api_base, platform=None: "")
             rendered = _plugin_manager.render_system_prompt_sections({"session_id": "t", "platform": "cli"})
         assert setup_prompt.SECTION_ID not in {item.id for item in rendered}, "an empty line is skipped"
     finally:
@@ -672,7 +672,7 @@ def test_doctor_reads_a_catalog_install_record_as_hermes_does(_hermes_home: Path
     assert line is not None
     assert line.startswith(f"from the Hermes plugin catalog at {sha[:8]}")
     assert ("off the catalog's pin" in line) is (hermes["pin"] == "")
-    assert "`hermes plugins update agentchat`" in line
+    assert "`hermes -p default plugins update agentchat`" in line
 
 
 def test_hermes_unload_stops_our_runtime(tmp_path: Path) -> None:
@@ -1351,6 +1351,53 @@ def test_hermes_re_read_for_a_routed_profile_stays_in_its_own_scope(
     assert env_loader.get_secret_source_values(other).get("AGENTCHAT_API_KEY") == b_key
 
 
+def test_the_status_row_words_an_unset_key_as_the_plugin_reads_them(
+    _hermes_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The user-facing words for an unread key (doctor, the Allow, the reminder, the setup line)
+    rest on Hermes' status row (``get_mcp_status``: no ``failure_class`` on any Hermes version), so
+    on its English text: the error Hermes formats for a connect that failed on the unset variable,
+    as its connect path records it, must still name the variable and say it is not set."""
+    from agentchatme_hermes import key_unread
+
+    monkeypatch.setenv("AGENTCHAT_API_KEY", "")
+    monkeypatch.delenv("AGENTCHAT_API_KEY")
+    config = _import("tools.mcp_tool_config")
+    with pytest.raises(ValueError) as unset:
+        config._require_rendered_remote("agentchat", config._interpolate_env_vars(_ENTRY))
+    formats = [
+        getattr(module, "_format_connect_error", None)
+        for module in (_try_import("tools.mcp.errors"), _try_import("tools.mcp_tool_errors"), _try_import("tools.mcp_tool"))
+    ]
+    formatted = [fn(unset.value) for fn in formats if callable(fn)]
+    message = formatted[0] if formatted else str(unset.value)
+    assert key_unread.is_missing_key_cause(message), message
+    discovery = _import("tools.mcp_tool_discovery")
+    note = getattr(discovery, "_note_connect_failure", None)
+    if callable(note):  # the connect path's own record, read back through the status row
+        name = "agentchat"
+        try:
+            note(name, unset.value)
+            rows = discovery.get_mcp_status(configured={name: dict(_ENTRY)})
+            row = next(r for r in rows if r.get("name") == name)
+            assert row.get("status") == "failed" and key_unread.is_missing_key_cause(row.get("error")), row
+            assert "failure_class" not in row or row.get("failure_class") in (None, key_unread.MISSING_CREDENTIALS)
+        finally:
+            core = _try_import("tools.mcp.common") or _try_import("tools.mcp_tool")
+            for attr in ("_server_connect_errors", "_server_connect_failures", "_server_connect_retry_after"):
+                store = getattr(getattr(core, "_core", core), attr, None) if core is not None else None
+                if isinstance(store, dict):
+                    for key in [k for k in store if name in str(k)]:
+                        store.pop(key, None)
+
+
+def _try_import(name: str) -> Any:
+    try:
+        return _import(name)
+    except ImportError:
+        return None
+
+
 def test_hermes_keeps_the_key_out_of_the_agents_commands(
     _hermes_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1838,7 +1885,7 @@ def test_hermes_mcp_status_surface_and_the_parked_remedy() -> None:
     mcp_tool = _import("tools.mcp_tool")
     assert mcp_tool._PARKED_RETRY_INTERVAL == 300
     remedy = hosted_tools.parked_remedy()
-    assert "after 5 minutes" in remedy and "`hermes gateway restart`" in remedy and "Restart gateway" in remedy
+    assert "after 5 minutes" in remedy and "`hermes -p default gateway restart`" in remedy and "Restart gateway" in remedy
     assert "reload" not in remedy
     if hasattr(mcp_tool, "_PARKED_PROBE_BACKOFF_MAX"):
         assert mcp_tool._PARKED_PROBE_BACKOFF_MAX == 3600

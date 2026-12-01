@@ -216,7 +216,7 @@ class TestPlace:
         assert (placement.outcome, placement.ok, placement.wrote) == ("left", False, False)
         assert placement.detail == (
             f"the AgentChat block in {soul} was edited by hand, so it is left; to have the served line, "
-            "delete that block, then run `hermes agentchat doctor --fix`"
+            "delete that block, then run `hermes -p default agentchat doctor --fix`"
         )
         assert soul.read_text(encoding="utf-8") == mine
         soul.write_text("# Mine\n", encoding="utf-8")  # the user deletes it
@@ -609,7 +609,7 @@ class _Lines:
 
         monkeypatch.setattr(soul_anchor, "resolve_soul_path", lambda: soul)
         cli._doctor_soul_checks(
-            cmd="hermes agentchat",
+            cmd="hermes -p default agentchat",
             ok=lambda line: self.lines.append(("ok", line)),
             warn=lambda line: self.lines.append(("warn", line)),
             fail=lambda line: self.lines.append(("fail", line)),
@@ -642,15 +642,15 @@ class TestDoctorLines:
         soul.write_text(f"{ANCHOR_START}\nI am @alice on AgentChat, and these are my words.\n{ANCHOR_END}\n", encoding="utf-8")
         ((level, line),) = _Lines().run(soul, monkeypatch, **self._served())
         assert level == "warn" and "edited by hand" in line and "its words name @alice" in line
-        assert "left alone (also by `hermes agentchat doctor --fix` and `hermes agentchat login`)" in line
-        assert line.endswith("to have the served identity line, delete that block, then run `hermes agentchat doctor --fix`")
+        assert "left alone (also by `hermes -p default agentchat doctor --fix` and `hermes -p default agentchat login`)" in line
+        assert line.endswith("to have the served identity line, delete that block, then run `hermes -p default agentchat doctor --fix`")
 
     def test_another_agent_is_a_mismatch(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         soul = tmp_path / "SOUL.md"
         write_soul_anchor(_line("growth"), handle="growth", soul_path=soul)
         ((level, line),) = _Lines().run(soul, monkeypatch, **self._served("ops"))
         assert level == "fail" and line.startswith("IDENTITY MISMATCH") and "@growth" in line and "@ops" in line
-        assert "Fix the key (`hermes agentchat login`) or remove that block" in line
+        assert "Fix the key (`hermes -p default agentchat login`) or remove that block" in line
 
     def test_offline_the_strict_owner(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         soul = tmp_path / "SOUL.md"
@@ -736,7 +736,7 @@ class _TextsClient:
 
 
 class TestLogout:
-    """``hermes agentchat logout`` and the wizard's logout: the handle (and the
+    """``hermes -p default agentchat logout`` and the wizard's logout: the handle (and the
     cached served texts) are read before the key goes, and only the block
     AgentChat placed for that agent leaves SOUL.md."""
 
@@ -992,7 +992,7 @@ class TestEveryPath:
         save_key(key, home=home)
         mine = f"# Mine\n\n{ANCHOR_START}\nI am @alice on AgentChat, and these are my words.\n{ANCHOR_END}\n"
         soul.write_text(mine, encoding="utf-8")
-        remedy = "to have the served line, delete that block, then run `hermes agentchat doctor --fix`"
+        remedy = "to have the served line, delete that block, then run `hermes -p default agentchat doctor --fix`"
 
         assert self._logout() == 0
         assert f"SOUL.md: left your edited AgentChat block in {soul}" in capsys.readouterr().out
@@ -1038,7 +1038,7 @@ class TestEveryPath:
         out = capsys.readouterr().out
         assert (
             f"fix: anchor failed — the AgentChat block in {soul} is @bob's, not @alice's — not replaced: fix the key "
-            "(`hermes agentchat login`) or remove that block"
+            "(`hermes -p default agentchat login`) or remove that block"
         ) in out
         assert "[fail] IDENTITY MISMATCH" in out
         assert soul.read_bytes() == before

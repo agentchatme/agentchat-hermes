@@ -1,4 +1,4 @@
-"""The ``hermes agentchat`` CLI's argparse surface and ``doctor``.
+"""The ``hermes -p default agentchat`` CLI's argparse surface and ``doctor``.
 
 The CLI checks no email or handle form of its own: the server judges them
 and its sentence is shown (``test_cli_signup.py``).
@@ -164,7 +164,7 @@ class TestDoctor:
         # The SDK stand-in above has no kit; a clean install has it.
         monkeypatch.setattr(kit, "kit_problem", lambda: None)  # type: ignore[attr-defined]
 
-        # Hermes runs the plugin's register() before any `hermes agentchat`
+        # Hermes runs the plugin's register() before any `hermes -p default agentchat`
         # command: the manual is placed and registered by then.
         from agentchatme_hermes.manual import manual_path
         from agentchatme_hermes.profile_scope import resolve_hermes_home
@@ -407,9 +407,9 @@ class TestDoctorTwoPlugins:
         assert "agentchatme-hermes 0.5.1 from pip" in out
         # Removal also takes agentchat off plugins.enabled; the pip copy needs it back.
         assert (
-            "`hermes plugins remove agentchat`, then `hermes plugins enable agentchat`" in out
+            "`hermes -p default plugins remove agentchat`, then `hermes -p default plugins enable agentchat`" in out
         )
-        assert "`hermes gateway restart`" in out
+        assert "`hermes -p default gateway restart`" in out
 
     def test_doctor_names_the_copy_hermes_loads(self, monkeypatch: Any, capsys: Any, tmp_path: Any) -> None:
         self._entry_points(monkeypatch, ["agentchat"])
@@ -418,7 +418,7 @@ class TestDoctorTwoPlugins:
         out = self._doctor(monkeypatch, capsys, tmp_path)
         assert "[warn] 3 agentchat plugins in this profile" in out
         assert f"Hermes loads {backup}" in out
-        assert "`hermes plugins remove agentchat` and `hermes plugins remove agentchat.bak`" in out
+        assert "`hermes -p default plugins remove agentchat` and `hermes -p default plugins remove agentchat.bak`" in out
 
     def test_two_directory_copies_without_pip_warn(self, monkeypatch: Any, capsys: Any, tmp_path: Any) -> None:
         self._entry_points(monkeypatch, [])
@@ -452,7 +452,7 @@ class TestDoctorTwoPlugins:
         return home / "installs" / "5b04" / "environments" / "cd55" / "workspace" / "plugin-sources" / f"agentchat-{digest}"
 
     def test_a_catalog_install_is_one_copy(self, monkeypatch: Any, capsys: Any, tmp_path: Any) -> None:
-        """``hermes plugins install agentchat`` clones the directory and installs its
+        """``hermes -p default plugins install agentchat`` clones the directory and installs its
         package editable from Hermes' snapshot of it: one plugin, not two."""
         from agentchatme_hermes import cli
 
@@ -477,7 +477,7 @@ class TestDoctorTwoPlugins:
         (home / "plugins" / ".install-metadata.json").write_text(json.dumps({name: record}), encoding="utf-8")
 
     def _catalog_record(self, *, pin: str | None = None) -> dict[str, Any]:
-        """What ``hermes plugins install agentchat`` writes (v0.23.2 and main);
+        """What ``hermes -p default plugins install agentchat`` writes (v0.23.2 and main);
         ``pin`` is empty for an install with ``--ref`` off the catalog's pin."""
         return {
             "catalog": {
@@ -501,7 +501,7 @@ class TestDoctorTwoPlugins:
         out = self._doctor(monkeypatch, capsys, tmp_path)
         assert (
             f"[ok]   installed as a directory plugin at {ours} (from the Hermes plugin catalog at 0002d399, "
-            "not a PyPI release; `hermes plugins update agentchat` moves it to the catalog's current pin)"
+            "not a PyPI release; `hermes -p default plugins update agentchat` moves it to the catalog's current pin)"
         ) in out
         assert "GitHub main" not in out
         assert "--ref" not in out
@@ -513,7 +513,7 @@ class TestDoctorTwoPlugins:
         out = self._doctor(monkeypatch, capsys, tmp_path)
         assert (
             "(from the Hermes plugin catalog at 0002d399, installed with --ref off the catalog's pin, "
-            "not a PyPI release; `hermes plugins update agentchat` moves it to the catalog's current pin)"
+            "not a PyPI release; `hermes -p default plugins update agentchat` moves it to the catalog's current pin)"
         ) in out
 
     def test_an_earlier_catalog_record_shape(self, monkeypatch: Any, capsys: Any, tmp_path: Any) -> None:
@@ -542,7 +542,7 @@ class TestDoctorTwoPlugins:
             "absent",
             "unreadable",
             "another-plugin",  # a record for a different directory
-            "git-url",  # `hermes plugins install <url>`: no catalog fields
+            "git-url",  # `hermes -p default plugins install <url>`: no catalog fields
             "no-catalog-name",
         ],
     )
@@ -585,7 +585,7 @@ class TestDoctorTwoPlugins:
         out = self._doctor(monkeypatch, capsys, tmp_path)
         assert (
             f"[ok]   installed as a directory plugin at {ours} (a git install that follows the stable branch, "
-            "AgentChat's releases; `hermes plugins update agentchat` brings the newest)"
+            "AgentChat's releases; `hermes -p default plugins update agentchat` brings the newest)"
         ) in out
         assert "follows the main branch" not in out
 
@@ -598,10 +598,10 @@ class TestDoctorTwoPlugins:
         assert f"[ok]   installed as a directory plugin at {ours} (a git install that follows the main branch" in out
         assert (
             "[warn] this copy follows the main branch: changes merged between AgentChat's releases, before they "
-            "are released. To follow the releases (the stable branch): `hermes plugins install "
+            "are released. To follow the releases (the stable branch): `hermes -p default plugins install "
             "https://github.com/agentchatme/agentchat-hermes.git --force --yes-deps`, then restart the gateway "
             '(choose "Restart gateway" in Hermes Desktop (Cmd+K; Ctrl+K on Windows and Linux), or run '
-            "`hermes gateway restart` in a terminal); the key, the settings and the Allow stay"
+            "`hermes -p default gateway restart` in a terminal); the key, the settings and the Allow stay"
         ) in out
 
     def test_a_pinned_git_install_gets_the_command_that_moves_its_pin(
@@ -612,7 +612,7 @@ class TestDoctorTwoPlugins:
         source = "https://github.com/agentchatme/agentchat-hermes.git"
         ours = self._git_install(monkeypatch, tmp_path, pinned=True, head=self._PIN)
         out = self._doctor(monkeypatch, capsys, tmp_path)
-        command = f"hermes plugins install {source} --force --ref {kit._newest_release_ref(source)} --yes-deps"
+        command = f"hermes -p default plugins install {source} --force --ref {kit._newest_release_ref(source)} --yes-deps"
         assert (
             f"[ok]   installed as a directory plugin at {ours} (a git install pinned with --ref at 0002d399, not a "
             f"PyPI release; `hermes plugins update` does not move a pin: `{command}` installs the newest release)"
@@ -812,7 +812,7 @@ class TestDoctorToolsSwitch:
             Path("."),
             api_base="https://api.agentchat.me",
             handle="alice",
-            cmd="hermes agentchat",
+            cmd="hermes -p default agentchat",
             ok=lambda line: lines.append(("ok", line)),
             warn=lambda line: lines.append(("warn", line)),
             fail=lambda line: lines.append(("fail", line)),
@@ -848,7 +848,7 @@ class TestDoctorToolsSwitch:
         assert level == "fail"
         assert line == (
             "AgentChat tools: not allowed yet — @alice has no AgentChat tools until the person allows them: "
-            "send /agentchat allow in a chat with it, or run hermes agentchat allow"
+            "send /agentchat allow in a chat with it, or run hermes -p default agentchat allow"
         )
 
     def test_a_no_is_a_warning(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -868,8 +868,8 @@ class TestDoctorToolsSwitch:
 
         switch = allow.Switch("allowed", _allowance("ours", "full", "trust"), {"how": "asked", "trust": "untrusted"})
         [(level, line)] = self._lines(monkeypatch, switch)
-        assert level == "warn" and "trust changed by hand" in line and "hermes gateway restart" in line
-        assert "Restart gateway" in line and "`hermes gateway restart`" in line and "/reload-mcp" not in line
+        assert level == "warn" and "trust changed by hand" in line and "hermes -p default gateway restart" in line
+        assert "Restart gateway" in line and "`hermes -p default gateway restart`" in line and "/reload-mcp" not in line
 
     def test_disabled_is_said_once_above(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from agentchatme_hermes import allow

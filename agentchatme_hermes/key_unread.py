@@ -66,22 +66,37 @@ def reload_commands(home: Path) -> tuple[str, str]:
 
 
 def reload_steps(home: Path) -> str:
-    """The step in words: the two commands, and what to do when the second did not finish (each is a
-    full Hermes transaction; AgentChat stays off between them)."""
+    """The step in words: the two commands, what to do when the second did not finish (each is a
+    full Hermes transaction; AgentChat stays off between them), and whose a restart is."""
     off, on = reload_commands(home)
     return (
-        f"run `{off}`, then `{on}` (if that does not say the plugin is enabled, run it again until it does)"
+        f"run `{off}`, then `{on}` (if that does not say the plugin is enabled, run it once more; if it still "
+        "does not, tell your person what it printed; a gateway restart Hermes asks for is your person's)"
     )
 
 
-def remedy(home: Path) -> str:
-    """What brings the key in, said where it is missing (doctor, the log)."""
+def remedy(home: Path, *, agent: bool | None = None) -> str:
+    """What brings the key in, said where it is missing (doctor, the log). In an agent's own terminal
+    the restart is asked of the person (``agent``; read from the process when not given)."""
     from . import restart_words
 
-    return (
-        f"{reload_steps(home)}: Hermes loads the plugin again and reads the key, with no restart; or restart "
-        f"the gateway: {restart_words.how(home=home)}"
+    if agent is None:
+        from .allow import in_agent_terminal
+
+        agent = in_agent_terminal()
+    restart = (
+        f"or ask your person to {restart_words.how(home=home)}" if agent
+        else f"or restart the gateway: {restart_words.how(home=home)}"
     )
+    return f"{reload_steps(home)}: Hermes loads the plugin again and reads the key, with no restart; {restart}"
+
+
+# Hermes has the key now, but a connect it failed earlier waits out Hermes' own cooldown (30 s,
+# doubling to 600 s): nothing to run (review of #88).
+RETRY_WORDS = (
+    "Hermes has read the AgentChat key now; it connects the AgentChat tools at its next retry, within about "
+    "10 minutes. Nothing to run"
+)
 
 
 def for_the_agent(home: Path) -> str:
@@ -90,9 +105,10 @@ def for_the_agent(home: Path) -> str:
 
     return (
         "The running gateway has not read your AgentChat key (it was saved after the gateway loaded the "
-        "plugin), so your AgentChat tools cannot connect and AgentChat messages go unanswered. In your own "
-        f"terminal, {reload_steps(home)}: Hermes loads the plugin again and reads the key, with no restart "
-        f"and no turn stopped. If you cannot run them, ask your person to {restart_words.how(home=home)}."
+        "plugin), so the gateway cannot connect your AgentChat tools and AgentChat messages that wake you go "
+        f"unanswered. In your own terminal, {reload_steps(home)}: Hermes loads the plugin again and reads the "
+        "key, with no restart and no turn stopped. If you cannot run them, ask your person to "
+        f"{restart_words.how(home=home)}."
     )
 
 
@@ -102,41 +118,43 @@ def for_the_person(home: Path) -> str:
 
     return (
         "the running gateway has not read the AgentChat key yet (it was saved after the gateway loaded the "
-        f"plugin), so they cannot connect: your agent can {reload_steps(home)} (no restart), or "
+        f"plugin), so it cannot connect them: your agent can {reload_steps(home)} (no restart), or "
         f"{restart_words.how(home=home)}"
     )
 
 
-def gateway_has_not_read_key(home: Path, *, api_base: str) -> bool:
-    """Has the gateway serving ``home``'s profile failed the hosted tools for the unset
-    ``${AGENTCHAT_API_KEY}`` while the key file holds a key? In the gateway process, Hermes' own MCP
-    status there; elsewhere (a terminal chat, a CLI), the gateway's health record, written every
-    minute while it lives (:func:`.ws_health.live_health`). Reads only; never raises."""
+def source_is_ours() -> bool:
+    """``secrets.agentchat`` in the profile's config.yaml (the one in scope) is the plugin's and on:
+    only then does Hermes read the hosted tools' key from the key file. Otherwise the secrets line
+    (doctor) says what is wrong, not this module."""
     try:
-        if not key_file_holds_key(home):
-            return False
-        from .leader_lock import is_hermes_gateway_process
+        from .secrets_registration import inspect_block
 
-        if is_hermes_gateway_process():
-            from .hosted_tools import hosted_server_state
-
-            state = hosted_server_state()
-            return state is not None and state.parked and is_missing_key_cause(state.error, state.failure_class)
-        from .config import resolve_key
-        from .ws_health import live_health
-
-        key = resolve_key(home).api_key
-        health = live_health(api_base, key, home) if key else None
-        worker = health.get("worker") if isinstance(health, dict) else None
-        section = worker.get("hosted_tools") if isinstance(worker, dict) else None
-        if not isinstance(section, dict) or section.get("status") != "failed":
-            return False
-        error = section.get("error") if isinstance(section.get("error"), str) else None
-        failure_class = section.get("failure_class") if isinstance(section.get("failure_class"), str) else None
-        return is_missing_key_cause(error, failure_class)
+        return inspect_block() == "ours"
     except Exception:
-        logger.debug("agentchat plugin: the unread-key check raised", exc_info=True)
         return False
+
+
+def hermes_reads_key(home: Path) -> bool | None:
+    """Does Hermes resolve ``AGENTCHAT_API_KEY`` to this profile's saved key, in the calling scope
+    (public ``agent.secret_scope.get_secret``)? Called in the profile's :class:`.ProfileScope`: in a
+    single-profile gateway that is the process environment, what Hermes' MCP reconnect reads; in a
+    multiplexed one, the profile's own scope. Compared by fingerprint, never logged. ``None`` when
+    it cannot be told (no Hermes, no key in the file)."""
+    from . import key_store
+
+    try:
+        from agent.secret_scope import get_secret
+    except Exception:
+        return None
+    try:
+        read = key_store.read_store(home)
+        if not read.usable or read.key is None:
+            return None
+        value = get_secret(ENV_API_KEY, None)
+        return bool(value) and key_store.fingerprint(str(value)) == key_store.fingerprint(read.key.api_key)
+    except Exception:
+        return None
 
 
 def is_missing_key_cause(error: str | None, failure_class: str | None = None) -> bool:
@@ -196,3 +214,38 @@ def say_unmatched(error: str | None) -> None:
             return
         _unmatched_said.add(text)
     logger.info("agentchat plugin: the hosted tools failed (%s); not an unread key", text)
+
+
+def gateway_has_not_read_key(home: Path, *, api_base: str) -> bool:
+    """Has the gateway serving ``home``'s profile not read the saved key for the hosted tools? Only
+    with ``secrets.agentchat`` the plugin's (:func:`source_is_ours`) and a key in the file. In the
+    gateway process, Hermes' own value of the variable (:func:`hermes_reads_key`; call it in the
+    profile's scope); elsewhere (a terminal chat, a CLI), the gateway's health record, where the
+    gateway publishes that reading every minute (``hosted_tools.key_read``). Known before Hermes
+    tries the tools' entry, and right after it has read the key, whatever its retry cooldown.
+    Reads only; never raises."""
+    try:
+        if not key_file_holds_key(home) or not source_is_ours():
+            return False
+        from .leader_lock import is_hermes_gateway_process
+
+        if is_hermes_gateway_process():
+            return hermes_reads_key(home) is False
+        return gateway_key_read(home, api_base=api_base) is False
+    except Exception:
+        logger.debug("agentchat plugin: the unread-key check raised", exc_info=True)
+        return False
+
+
+def gateway_key_read(home: Path, *, api_base: str) -> bool | None:
+    """The running gateway's own reading, from its health record while it lives (``None``: no
+    record, or one from a plugin that does not publish it)."""
+    from .config import resolve_key
+    from .ws_health import live_health
+
+    key = resolve_key(home).api_key
+    health = live_health(api_base, key, home) if key else None
+    worker = health.get("worker") if isinstance(health, dict) else None
+    section = worker.get("hosted_tools") if isinstance(worker, dict) else None
+    read = section.get("key_read") if isinstance(section, dict) else None
+    return read if isinstance(read, bool) else None

@@ -1,4 +1,4 @@
-"""``hermes agentchat register | recover | login``, end to end on the fake API.
+"""``hermes -p default agentchat register | recover | login``, end to end on the fake API.
 
 At a person's terminal ``register`` and ``recover`` are one interactive run
 each on the SDK's sign-up helper (one step per command, an agent's terminal's
@@ -520,7 +520,7 @@ class TestLoginKeyNeverOnTheCommandLine:
         assert run.persisted[0]["api_key"] == _KEY
         captured = capsys.readouterr()
         assert "--api-key <key> puts the key on the command line" in captured.err
-        assert "hermes agentchat login --api-key-file <path>" in captured.err
+        assert "hermes -p default agentchat login --api-key-file <path>" in captured.err
         assert _KEY not in captured.out + captured.err
 
     def test_no_printed_next_step_puts_a_key_on_a_command_line(
@@ -684,7 +684,7 @@ class TestKeyInUse:
         self._register(monkeypatch)
         out = capsys.readouterr().out
         assert "`hermes -p default plugins disable agentchat`, then `hermes -p default plugins enable agentchat`" in out
-        assert "hermes gateway restart" not in out
+        assert "hermes -p default gateway restart" not in out
 
     def test_in_an_agents_terminal_a_first_key_names_no_restart_at_all(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -693,7 +693,8 @@ class TestKeyInUse:
         self._register(monkeypatch)
         out = capsys.readouterr().out
         assert "plugins disable agentchat`, then `hermes -p default plugins enable agentchat`" in out
-        assert "restart" not in out.replace("no restart", "")
+        # The only restart named is Hermes' own, if it asks for one: the person's, never the agent's.
+        assert "restart" not in out.replace("no restart", "").replace("a gateway restart Hermes asks for is your person's", "")
 
     def test_another_key_while_a_gateway_serves_needs_the_restart(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -723,7 +724,7 @@ class TestKeyInUse:
         self._serving(monkeypatch, False)
         self._register(monkeypatch)
         out = capsys.readouterr().out
-        assert "plugins enable agentchat` (if that does not say" in out and "hermes gateway restart" not in out
+        assert "plugins enable agentchat` (if that does not say" in out and "hermes -p default gateway restart" not in out
 
     def test_in_an_agents_terminal_the_restart_is_the_persons(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

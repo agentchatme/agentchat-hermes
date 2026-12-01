@@ -74,7 +74,8 @@ def command(home: Path | None = None) -> str:
     multiplexing one host gateway serves every profile, and ``hermes -p NAME
     gateway restart`` only unserves and re-serves the profile (no plugin
     reload: ``hermes_cli/gateway_profile_lifecycle.py``), so it is ``hermes
-    gateway restart`` — the host's. Only a profile that opted out of the host
+    gateway restart`` — the host's, the default profile's, spelled ``hermes -p default gateway
+    restart`` so a sticky ``active_profile`` cannot turn it into another profile's. Only a profile that opted out of the host
     (``gateway.standalone: true``, Hermes' ``profile_is_standalone``) runs its
     own gateway: ``hermes -p NAME gateway restart``. ``home`` defaults to the
     profile the caller runs for (Hermes' ``get_hermes_home``)."""
@@ -84,9 +85,9 @@ def command(home: Path | None = None) -> str:
         where = home if home is not None else resolve_hermes_home()
         label = profile_label(where)
     except Exception:
-        return "hermes gateway restart"
+        return "hermes -p default gateway restart"
     if label == "default" or not _standalone(where):
-        return "hermes gateway restart"
+        return "hermes -p default gateway restart"  # the host's, named: a sticky active profile is ignored
     return f"hermes -p {label} gateway restart"
 
 

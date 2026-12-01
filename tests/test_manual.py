@@ -760,7 +760,7 @@ class _Lines:
 
     def run(self, home: Path, served: Any, worker: Any = None) -> list[tuple[str, str]]:
         cli._doctor_manual_checks(
-            home, served=served, worker=worker, cmd="hermes agentchat", ok=self.ok, warn=self.warn, fail=self.fail
+            home, served=served, worker=worker, cmd="hermes -p default agentchat", ok=self.ok, warn=self.warn, fail=self.fail
         )
         return self.lines
 
@@ -845,7 +845,7 @@ class TestDoctor:
         lines.run(home, _announce(_body("9.9.9"), "9.9.9"), worker)
         (warning,) = lines.of("warn")
         assert warning.startswith("texts: live_texts is on, but the running gateway started with it off")
-        assert "hermes gateway restart" in warning
+        assert "hermes -p default gateway restart" in warning
         assert lines.of("ok") == [] and lines.of("fail") == []
 
     def test_unsafe(self, home: Path) -> None:
@@ -1207,7 +1207,7 @@ class TestLabCosmetics:
             (
                 {"manual": {"last_sync": {"at": time.time() - 40, "state": "current", "up_to_date": True}}},
                 "found it current, so the gateway does not look at it again until the served texts change or it "
-                "restarts: run `hermes agentchat doctor --fix`, or restart the gateway (choose \"Restart gateway\"",
+                "restarts: run `hermes -p default agentchat doctor --fix`, or restart the gateway (choose \"Restart gateway\"",
             ),
         ],
         ids=["no-gateway", "no-sync-yet", "last-sync-failed", "last-sync-current"],
@@ -1227,7 +1227,7 @@ class TestLabCosmetics:
 
         monkeypatch.setattr(kit, "manual_retry_problem", lambda: "old kit")
         failed = {"manual": {"last_sync": {"state": "kept", "up_to_date": False}}}
-        assert "tries again when the served texts change" in cli._gateway_manual_outlook(failed, "hermes agentchat")
+        assert "tries again when the served texts change" in cli._gateway_manual_outlook(failed, "hermes -p default agentchat")
 
     def test_the_activation_log_says_the_real_schedule(self, tmp_path: Path) -> None:
         from agentchatme_hermes._register import ActivationWatcher

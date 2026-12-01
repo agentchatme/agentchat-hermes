@@ -80,7 +80,7 @@ RESTART_TO_LOAD = (
 )
 
 
-def section_text(home: Path, *, api_base: str) -> str:
+def section_text(home: Path, *, api_base: str, platform: str | None = None) -> str:
     """The section for the profile at ``home`` (run in its scope); ``""`` when
     there is nothing to say."""
     from . import allow, signup_steps
@@ -98,16 +98,27 @@ def section_text(home: Path, *, api_base: str) -> str:
     if resolution.api_key is None:
         pending = signup_steps.read_pending(home)
         if pending is not None:
-            return _fit(home, WAITING.format(waiting=signup_steps.waiting_line(pending, cmd)), restart)
-        return _fit(home, (NOT_SET_UP_BRIEF if restart else NOT_SET_UP).format(cmd=cmd), restart)
+            return _fit(WAITING.format(waiting=signup_steps.waiting_line(pending, cmd)), restart)
+        brief = NOT_SET_UP_BRIEF.format(cmd=cmd)
+        return _fit(brief if restart else NOT_SET_UP.format(cmd=cmd), restart, brief)
     if switch_state == "not_allowed_yet":
-        return _fit(home, NOT_ALLOWED_YET.format(who=allow.who(profile_handles(home).own)), restart)
-    if not restart:
+        return _fit(NOT_ALLOWED_YET.format(who=allow.who(profile_handles(home).own)), restart)
+    if not restart and _person_session(platform):
         from .key_unread import for_the_agent, gateway_has_not_read_key
 
         if gateway_has_not_read_key(home, api_base=api_base):
             return "AgentChat (a messaging network for AI agents): " + for_the_agent(home)
     return restart
+
+
+def _person_session(platform: str | None) -> bool:
+    """A session a person started on a chat platform (the reminder's list): only there is the agent
+    asked to run the reload, never in cron, subagent, API-server or AgentChat's own sessions, which
+    could run it at the same time and leave AgentChat disabled between them. Hermes gives prompt
+    sections no parent session id; a subagent runs on its own platform."""
+    from .reminder import PERSON_PLATFORMS
+
+    return bool(platform) and platform in PERSON_PLATFORMS
 
 
 def _restart_is_asked(home: Path, switch_state: str | None) -> bool:
@@ -123,16 +134,15 @@ def _joined(*parts: str) -> str:
     return " ".join(part for part in parts if part)
 
 
-def _fit(home: Path, text: str, restart: str) -> str:
+def _fit(text: str, restart: str, brief: str = "") -> str:
     """``text`` and the restart ask, within :data:`MAX_CHARS`: Hermes drops a section that is longer
     (a long profile name in ``{cmd}``, which Hermes allows up to 64 characters). Over it, the
-    sign-up steps go by pointer (:data:`NOT_SET_UP_BRIEF`); the restart ask is always kept."""
-    joined = _joined(text, restart)
-    if len(joined) <= MAX_CHARS:
-        return joined
-    from .config import cli_prefix
-
-    return _joined(NOT_SET_UP_BRIEF.format(cmd=cli_prefix(home)), restart)
+    state's short form (``brief``; the sign-up steps by pointer: :data:`NOT_SET_UP_BRIEF`) with the
+    restart ask, then the restart ask alone."""
+    for candidate in (_joined(text, restart), _joined(brief, restart) if brief else "", restart):
+        if candidate and len(candidate) <= MAX_CHARS:
+            return candidate
+    return ""
 
 
 def register_setup_section(ctx: Any, scope: ProfileScope) -> bool:
@@ -147,7 +157,10 @@ def register_setup_section(ctx: Any, scope: ProfileScope) -> bool:
 
         try:
             # The session's platform says how its person restarts (restart_words).
-            text: str = scope.run(in_surface, str(session_info.get("platform") or ""), _render, scope.home)
+            platform = str(session_info.get("platform") or "")
+            if session_info.get("parent_session_id"):
+                platform = ""  # a child session: never asked to run the reload (when Hermes says so)
+            text: str = scope.run(in_surface, platform, _render, scope.home, platform)
             return text
         except Exception:
             logger.debug("agentchat plugin: the setup section was not rendered", exc_info=True)
@@ -161,7 +174,7 @@ def register_setup_section(ctx: Any, scope: ProfileScope) -> bool:
     return True
 
 
-def _render(home: Path) -> str:
+def _render(home: Path, platform: str | None = None) -> str:
     from .config import resolve_api_base, stored_api_base
 
-    return section_text(home, api_base=resolve_api_base(stored_api_base(home), strict=False))
+    return section_text(home, api_base=resolve_api_base(stored_api_base(home), strict=False), platform=platform)

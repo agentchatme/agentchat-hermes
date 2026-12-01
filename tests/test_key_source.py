@@ -117,7 +117,7 @@ class TestTheSource:
     def test_no_key_file_is_not_configured(self, hermes_base: types.ModuleType, tmp_path: Path) -> None:
         result = key_source.build_key_source().fetch(ENABLED, tmp_path / "empty")  # type: ignore[union-attr]
         assert result.secrets == {} and result.error_kind is _ErrorKind.NOT_CONFIGURED
-        assert "hermes agentchat login" in str(result.error)
+        assert "hermes -p default agentchat login" in str(result.error)
 
     def test_fetch_never_raises(
         self, hermes_base: types.ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

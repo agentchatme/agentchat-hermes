@@ -15,7 +15,7 @@ license: MIT
 requires_hermes: ">=0.23.2"
 # What register() registers, as Hermes' `hermes plugins validate` (the plugin
 # catalog's pinned-source check) compares it: the once-a-day reminder of a step
-# only the person can take (reminder.py). tests/test_manifest_capabilities.py
+# setup still needs (reminder.py). tests/test_manifest_capabilities.py
 # fails when register() registers anything this list does not name.
 provides_hooks:
   - pre_llm_call

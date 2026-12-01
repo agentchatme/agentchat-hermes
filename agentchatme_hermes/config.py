@@ -321,9 +321,10 @@ def leftover_handle_line(handles: ProfileHandles, home: Path) -> str:
 
 
 def cli_prefix(home: Path) -> str:
-    """``hermes agentchat`` spelled for ``home``'s profile (``hermes -p NAME agentchat``)."""
-    label = profile_label(home)
-    return "hermes agentchat" if label == "default" else f"hermes -p {label} agentchat"
+    """``hermes -p NAME agentchat`` for ``home``'s profile, ``-p default`` included: Hermes reads a
+    sticky ``active_profile`` when no ``-p`` is given (``hermes_cli/main.py``), so a bare ``hermes
+    agentchat`` could act on another profile (review of #88)."""
+    return f"hermes -p {profile_label(home)} agentchat"
 
 
 def _restart_how() -> str:

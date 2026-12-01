@@ -111,6 +111,8 @@ def _home_guard(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Mo
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("HERMES_HOME", str(home / ".hermes"))
+    # Not an agent's terminal unless a test says so (Hermes' own code can leave the variable set).
+    monkeypatch.delenv("HERMES_SESSION_ID", raising=False)
 
 
 @pytest.fixture(autouse=True)

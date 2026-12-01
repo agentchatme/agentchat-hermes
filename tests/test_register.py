@@ -348,8 +348,8 @@ class TestReconcileSoulAnchor:
         assert "@growth's AgentChat block" in said and "authenticates as @operations" in said
         # The key has been in the key file since 0.5.4, and either side may be the wrong one.
         assert "AGENTCHAT_API_KEY" not in said
-        assert "Fix the key (`hermes agentchat login`) or remove that block" in said
-        assert "`hermes agentchat doctor --fix` places @operations's" in said
+        assert "Fix the key (`hermes -p default agentchat login`) or remove that block" in said
+        assert "`hermes -p default agentchat doctor --fix` places @operations's" in said
 
     def test_mismatch_names_the_profile_flag_for_a_named_profile(
         self,
@@ -414,7 +414,7 @@ class TestReconcileSoulAnchor:
         assert len(said) == 1, "said once, not on every texts change"
         assert said[0].endswith(
             "It is yours: not refreshed; to have the served line, delete that block, then run "
-            "`hermes agentchat doctor --fix`."
+            "`hermes -p default agentchat doctor --fix`."
         )
 
     def test_one_word_changed_is_left_alone(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -631,7 +631,7 @@ class TestReconcileMcpRegistration:
         assert calls == [("https://api.example.test", None)] * 2
         said = [r for r in caplog.records if "not allowed yet" in r.getMessage()]
         assert len(said) == 1 and said[0].levelno == logging.WARNING
-        assert "/agentchat allow" in said[0].getMessage() and "hermes agentchat allow" in said[0].getMessage()
+        assert "/agentchat allow" in said[0].getMessage() and "hermes -p default agentchat allow" in said[0].getMessage()
         assert "An operator who builds config.yaml" in said[0].getMessage() and "trust: full" in said[0].getMessage()
         assert allow.read_record(tmp_path) is None, "nothing decided, nothing recorded"
 
@@ -1284,7 +1284,7 @@ class TestWithoutTheKit:
         errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
         assert len(errors) == 1, [r.getMessage() for r in errors]
         assert KIT_REQUIREMENT in errors[0].getMessage() and "not receiving" in errors[0].getMessage()
-        assert ctx.register_cli_command.called, "`hermes agentchat doctor` stays reachable"
+        assert ctx.register_cli_command.called, "`hermes -p default agentchat doctor` stays reachable"
         assert ctx.register_skill.called
 
     def test_a_kit_without_could_not_process_is_a_problem(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1397,7 +1397,7 @@ class TestTheCommandThatInstallsTheSdk:
         root = tmp_path / "hermes"
         default = self._directory(root)
         kit = self._loaded_from(monkeypatch, "hermes_plugins.agentchat.agentchatme_hermes.kit", default)
-        assert kit.sdk_update_command() == "hermes plugins update agentchat"
+        assert kit.sdk_update_command() == "hermes -p default plugins update agentchat"
         growth = self._directory(root / "profiles" / "growth")
         kit = self._loaded_from(monkeypatch, "hermes_plugins.agentchat__home_0a1b.agentchatme_hermes.kit", growth)
         assert kit.sdk_update_command() == "hermes -p growth plugins update agentchat"
@@ -1407,7 +1407,7 @@ class TestTheCommandThatInstallsTheSdk:
         assert "Run `hermes -p growth plugins update agentchat` and restart the gateway (choose" in problem
 
     def test_a_copy_pinned_with_ref_is_installed_again(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        """``hermes plugins update`` refuses a copy installed with ``--ref``
+        """``hermes -p default plugins update`` refuses a copy installed with ``--ref``
         (Hermes' install record says ``pinned``)."""
         import json
         import os
@@ -1419,12 +1419,12 @@ class TestTheCommandThatInstallsTheSdk:
         )
         kit = self._loaded_from(monkeypatch, "hermes_plugins.agentchat.agentchatme_hermes.kit", directory)
         newest = kit._newest_release_ref(source)
-        assert kit.sdk_update_command() == f"hermes plugins install {source} --force --ref {newest} --yes-deps"
+        assert kit.sdk_update_command() == f"hermes -p default plugins install {source} --force --ref {newest} --yes-deps"
         if os.name != "nt":
             # The commit stable points at, looked up when the command runs: never a placeholder.
             assert newest == f'"$(git ls-remote {source} refs/heads/stable | cut -f1)"'
         (directory.parent / ".install-metadata.json").write_text("{not json", encoding="utf-8")
-        assert kit.sdk_update_command() == "hermes plugins update agentchat"
+        assert kit.sdk_update_command() == "hermes -p default plugins update agentchat"
 
     def test_the_newest_release_lookup_in_powershell(self) -> None:
         from agentchatme_hermes import kit
@@ -1463,20 +1463,20 @@ class TestTheCommandThatInstallsTheSdk:
         record = {"pinned": False, "source": "https://github.com/agentchatme/agentchat-hermes.git", "revision": "a" * 40}
         self._record(directory, record, head=head)
         kit = self._loaded_from(monkeypatch, "hermes_plugins.agentchat.agentchatme_hermes.kit", directory)
-        assert kit.sdk_update_command() == "hermes plugins update agentchat"
+        assert kit.sdk_update_command() == "hermes -p default plugins update agentchat"
 
     def test_a_catalog_install_is_updated_although_hermes_records_it_pinned(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """``hermes plugins update`` re-pins a catalog install to the catalog's pin."""
+        """``hermes -p default plugins update`` re-pins a catalog install to the catalog's pin."""
         directory = self._directory(tmp_path / "hermes")
         pin = "0002d3991addc89d6018a366a23f61b17a12b4dd"
         catalog = {"name": "agentchat", "pin": pin, "sha": pin, "repo": "https://github.com/agentchatme/agentchat-hermes"}
         self._record(directory, {"catalog": catalog, "pinned": True, "revision": pin, "source": catalog["repo"]})
         kit = self._loaded_from(monkeypatch, "hermes_plugins.agentchat.agentchatme_hermes.kit", directory)
-        assert kit.sdk_update_command() == "hermes plugins update agentchat"
+        assert kit.sdk_update_command() == "hermes -p default plugins update agentchat"
         self._record(directory, {"catalog_name": "agentchat", "pinned": True, "revision": pin})
-        assert kit.sdk_update_command() == "hermes plugins update agentchat"
+        assert kit.sdk_update_command() == "hermes -p default plugins update agentchat"
 
     def test_the_branch_is_read_from_the_checkout(self, tmp_path: Path) -> None:
         from agentchatme_hermes import kit
@@ -1512,7 +1512,7 @@ class TestTheCommandThatInstallsTheSdk:
         kit = self._loaded_from(monkeypatch, "agentchatme_hermes.kit", sources / _hermes_member_key(ops))
         assert kit.sdk_update_command() == "hermes -p ops plugins update agentchat"
         kit = self._loaded_from(monkeypatch, "agentchatme_hermes.kit", sources / "agentchat-0123456789abcdef")
-        assert kit.sdk_update_command() == "hermes plugins update agentchat", "no directory matches: still Hermes'"
+        assert kit.sdk_update_command() == "hermes -p growth plugins update agentchat", "no directory matches: still Hermes'"
 
 
 class TestKeyReachesTheHostedToolsOnly:
@@ -1607,12 +1607,12 @@ class TestGatewayOnlyReconcile:
         soul_anchor.write_soul_anchor("an older served line for @ops", handle="ops", soul_path=soul)
         before = soul.read_bytes()
 
-        # `hermes agentchat doctor` / `status`: the activation in that process writes nothing ...
+        # `hermes -p default agentchat doctor` / `status`: the activation in that process writes nothing ...
         self._activate(monkeypatch, tmp_path, soul, gateway=False)
         assert soul.read_bytes() == before
         lines: list[tuple[str, str]] = []
         cli._doctor_soul_checks(
-            handle="ops", identity_line=_served_line("ops"), template=_SERVED_TEMPLATE, cmd="hermes agentchat",
+            handle="ops", identity_line=_served_line("ops"), template=_SERVED_TEMPLATE, cmd="hermes -p default agentchat",
             ok=lambda line: lines.append(("ok", line)), warn=lambda line: lines.append(("warn", line)),
             fail=lambda line: lines.append(("fail", line)),
         )

@@ -32,17 +32,23 @@ def test_no_signal_is_sent_and_no_process_killed() -> None:
     assert offenders == []
 
 
+_PROCESS_MODULES = ("subprocess", "pty", "multiprocessing")
+
+
 def test_no_process_is_started() -> None:
-    """The package starts no process at all (it uses none): no ``subprocess``, ``os.system``,
-    ``os.popen``, ``os.exec*``, ``os.spawn*`` or ``os.posix_spawn*``. Anything it wants run, a
+    """The package starts no process at all (it uses none): no ``subprocess``, ``multiprocessing``,
+    ``asyncio.create_subprocess_*``, ``os.system``, ``os.popen``, ``os.startfile``, ``os.exec*``,
+    ``os.spawn*`` or ``os.posix_spawn*``. Anything it wants run, a
     person or the agent runs from Hermes' own commands, as words the plugin says."""
     offenders = []
     for path, tree in _sources():
         for node in ast.walk(tree):
-            if isinstance(node, ast.Import) and any(alias.name.split(".")[0] in ("subprocess", "pty") for alias in node.names):
+            if isinstance(node, ast.Import) and any(alias.name.split(".")[0] in _PROCESS_MODULES for alias in node.names):
                 offenders.append(f"{path.name}:{node.lineno} import")
-            if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in ("subprocess", "pty"):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in _PROCESS_MODULES:
                 offenders.append(f"{path.name}:{node.lineno} from-import")
+            if isinstance(node, ast.Attribute) and node.attr in ("create_subprocess_exec", "create_subprocess_shell", "startfile"):
+                offenders.append(f"{path.name}:{node.lineno} .{node.attr}")
             if (
                 isinstance(node, ast.Attribute)
                 and isinstance(node.value, ast.Name)

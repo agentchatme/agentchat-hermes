@@ -164,7 +164,7 @@ whoever runs the sign-up runs it. Where the AgentChat tools still fail on the un
 variable (the step was skipped), the person's `/agentchat allow`, the once-a-day reminder, the setup line, the gateway
 log and `hermes agentchat doctor` say so with the same step, or a gateway restart. The step is two commands (`&&` does
 not parse in Windows PowerShell 5.1), always with `-p <profile>` (a sticky active profile would point them elsewhere);
-if `enable` does not say the plugin is enabled, run it again until it does.
+if `enable` does not say the plugin is enabled, run it once more, and if it still does not, tell your person what it printed.
 
 **A first install into a running gateway on Hermes v0.23.4 or earlier needs one restart, and it is the person's.**
 Through Hermes v0.23.4, Hermes installs the plugin's Python dependency after that gateway started and never switches a
