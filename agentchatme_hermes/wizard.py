@@ -278,8 +278,20 @@ def _fresh_setup_menu(
     if not ok:
         return
 
+    _print_reach_note(print_info)
     print_info(credentials.key_in_use_line(None, resolve_key().api_key or "", serving=serving, runs=runs))
     print_success("AgentChat ready")
+
+
+def _print_reach_note(print_info: Any) -> None:
+    """A gateway a Hermes chat started, which stops by itself once Hermes is closed
+    (:mod:`.idle_gateway`): said once, where setup reports its result."""
+    from .idle_gateway import setup_note
+
+    home = resolve_hermes_home()
+    note = setup_note(home, who=allow.who(profile_handles(home).own), agent=False)
+    if note is not None:
+        print_info(note)
 
 
 def _replace_key_branch(
@@ -351,6 +363,7 @@ def _replace_key_branch(
         )
 
     if ok:
+        _print_reach_note(print_info)
         # A different key needs a restart (a running Hermes keeps the one it
         # started with); the same key pasted again does not.
         print_info(credentials.key_in_use_line(existing_key, resolve_key().api_key or "", serving=serving, runs=runs))

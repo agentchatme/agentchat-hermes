@@ -176,9 +176,9 @@ class _Turn:
 
 def _key_read_here(home: Path) -> bool | None:
     """Has Hermes, in this process and scope, read the profile's saved key (:mod:`.key_unread`)?"""
-    from .key_unread import hermes_reads_key, key_file_holds_key, source_is_ours
+    from .key_unread import hermes_reads_key, key_file_holds_key, source_on
 
-    if not key_file_holds_key(home) or not source_is_ours():
+    if not key_file_holds_key(home) or not source_on():
         return None
     return hermes_reads_key(home)
 

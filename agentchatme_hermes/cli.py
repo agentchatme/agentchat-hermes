@@ -418,6 +418,7 @@ def _dispatch_login(args: argparse.Namespace) -> int:
     steps = _install_placement(checked.handle, api_base=api_base, api_key=api_key, tools_decision=tools.decision)
     _printline(f"Saved AgentChat key for @{checked.handle}.")
     _print_tools_line(tools, steps)
+    _print_reach_note(checked.handle)
     _printline(credentials.key_in_use_line(before, api_key, serving=serving, runs=runs))
     return _EXIT_OK
 
@@ -668,6 +669,8 @@ def _start_step(kind: signup.Kind, given: dict[str, Any]) -> int:
         if handles is not None:
             _printline(handles)
         param = result.flow.get("param")
+        if param == "handle" and kind == "register":
+            return _exit_usage(f"Run it again with a different --handle, {signup_steps.HANDLE_RETRY}.")
         return _exit_usage(
             f"Run it again with a different --{param}." if isinstance(param, str) else "Nothing was sent."
         )
@@ -771,6 +774,8 @@ def _finish_step_held(
             handle=None if param == "handle" else pending.handle,
         )
         name = f"--{param}" if isinstance(param, str) else "the input named above"
+        if param == "handle" and kind == "register":
+            return _exit_usage(f"Start again with a different --handle, {signup_steps.HANDLE_RETRY}: {again}")
         return _exit_usage(f"Start again with a different {name}: {again}")
     # ``stop``. After a 5xx the account may exist: never steer to a second
     # one. A recovery sends a code only if it does, and gets its key back.
@@ -826,6 +831,12 @@ def _dispatch_allow(_args: argparse.Namespace) -> int:
         _printline(tools.line + ("." if tools.decision == "yes" else ""))
     if step.status == "changed":
         _printline(f"{step.name}: {step.detail}")
+    if tools.decision == "yes":
+        from .idle_gateway import setup_note
+
+        note = setup_note(home, who=allow.who(handle), agent=False)
+        if note is not None:
+            _printline(note)
     return _EXIT_OK if tools.decision == "yes" else _EXIT_API_ERR
 
 
@@ -1489,6 +1500,13 @@ def _dispatch_doctor(args: argparse.Namespace) -> int:
     except ImportError:
         warn("leader_lock module not importable — skipping lock check")
 
+    # A gateway a Hermes chat started, which stops by itself once Hermes is closed (idle_gateway).
+    from .idle_gateway import doctor_line
+
+    reach_line = doctor_line(hermes_home, who=allow.who(authenticated_handle or saved_handle))
+    if reach_line is not None:
+        warn(reach_line)
+
     return _doctor_finalize(failures, warnings_count)
 
 
@@ -1635,7 +1653,7 @@ def _describe_hosted_tools(worker: Any, *, now: float) -> tuple[str, str] | None
         key_read = section.get("key_read")
         if key_unread.key_file_holds_key(home):
             head = "The running gateway has no hosted AgentChat tools"
-            if not key_unread.source_is_ours():
+            if not key_unread.source_on():
                 return "fail", f"{head}: {SOURCE_OFF_WORDS} (the secrets.agentchat line above says what to do)"
             if key_read is True:
                 return "warn", f"{head} yet: it failed them before it had the key. {key_unread.RETRY_WORDS}{age}"
@@ -3035,6 +3053,7 @@ def _print_registration_success(
     _printline(f"  Registered @{handle}")
     _printline(f"  Key:   {masked}   ({_saved_where()})")
     _printline("")
+    _print_reach_note(handle)
     _printline(credentials.key_in_use_line(before, api_key, serving=serving, runs=runs))
 
 
@@ -3046,7 +3065,22 @@ def _print_recovery_success(
     _printline(f"  Recovered @{handle}")
     _printline(f"  New key:   {masked}   ({_saved_where()})")
     _printline("")
+    _print_reach_note(handle)
     _printline(credentials.key_in_use_line(before, api_key, serving=serving, runs=runs))
+
+
+def _print_reach_note(handle: str | None) -> None:
+    """Where setup reports its result: a gateway a Hermes chat started, which stops by itself
+    once Hermes is closed (:mod:`.idle_gateway`), said once. Printed before the line that says
+    how the key comes into use, whose commands the agent runs last: this note's command is the
+    person's choice, never the agent's."""
+    from .idle_gateway import setup_note
+    from .profile_scope import resolve_hermes_home
+
+    note = setup_note(resolve_hermes_home(), who=allow.who(handle))
+    if note is not None:
+        _printline(note)
+        _printline("")
 
 
 def _could_not_process_section(worker: Any) -> dict[str, Any] | None:

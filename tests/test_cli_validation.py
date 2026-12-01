@@ -110,13 +110,21 @@ class TestDoctor:
         assert "[fail] no AgentChat key in this profile" in captured.out
 
     @pytest.mark.usefixtures("live_texts")
+    @pytest.mark.parametrize("reach", [None, "AgentChat reaches @alice only while Hermes is open: …"])
     def test_doctor_returns_zero_on_clean_config(
-        self, monkeypatch: object, capsys: object
+        self, monkeypatch: object, capsys: object, reach: str | None
     ) -> None:
         import argparse
         from unittest.mock import MagicMock
 
-        from agentchatme_hermes import cli
+        from agentchatme_hermes import cli, idle_gateway
+
+        # A gateway a Hermes chat started, which stops once Hermes is closed: one warning line,
+        # for the agent the key names (idle_gateway is tested on its own).
+        asked: list[tuple[Any, str]] = []
+        monkeypatch.setattr(  # type: ignore[attr-defined]
+            idle_gateway, "doctor_line", lambda home, *, who: asked.append((home, who)) or reach
+        )
 
         save_key(api_key("xyz"))
 
@@ -191,6 +199,11 @@ class TestDoctor:
             f"doctor returned non-zero exit code {rc} on a clean "
             f"config; output:\n{captured.out}"
         )
+        assert [who for _home, who in asked] == ["@alice"]
+        if reach is not None:
+            assert f"[warn] {reach}" in captured.out
+        else:
+            assert "only while Hermes is open" not in captured.out
 
     def test_doctor_warns_on_legacy_key_name(self, monkeypatch: object, capsys: object) -> None:
         import argparse

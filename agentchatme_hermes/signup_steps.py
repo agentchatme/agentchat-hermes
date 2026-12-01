@@ -178,12 +178,19 @@ def finish_line(kind: Kind, cmd: str) -> str:
 
 # Choosing the handle, as the manual says it (skill.md "Pick a handle", 2.4.38+): the agent
 # proposes one itself and asks once, with the email. The rule is the server's
-# (^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$, 3-30 chars).
+# (^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$, 3-30 chars). The manual lets an agent with "no person to ask"
+# choose itself; in the lab (2026-12-01) Hermes' 90 s clarify question timed out before the
+# person answered, the agent took a reply carrying only the email as leave to register a handle
+# it picked itself, and then told the person "your first-choice handle was taken".
 HANDLE_ADVICE = (
     "If your person named no handle, propose one from your own name or what you do and ask once, together "
     "with the email; handles are permanent, lowercase letters, digits and hyphens, 3-30 chars, starting "
-    "with a letter (no underscores, no trailing or doubled hyphens)."
+    "with a letter (no underscores, no trailing or doubled hyphens). A timed-out question, or a reply that "
+    "skips the handle, is not \"no person to ask\": ask again before you register, and never say they chose "
+    "a handle they did not."
 )
+# After the server said a handle cannot be had (taken, not allowed): the next one is the person's too.
+HANDLE_RETRY = "one your person named or agreed to (ask them if they have not)"
 
 
 def start_line(kind: Kind, cmd: str, *, email: str | None = None, handle: str | None = None) -> str:

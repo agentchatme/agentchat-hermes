@@ -52,23 +52,29 @@ PERSON_PLATFORMS = frozenset({
     "google_chat", "irc", "line", "simplex", "teams", "photon", "yuanbao", "ntfy",
 })
 
+# The facts first, the ask last, and no wording the agent is to say: an instruction it reads as a
+# heading or a script comes back verbatim ("One short line: I'm @… on AgentChat …", lab
+# 2026-12-01), so the person must hear the agent's own words, never this note's.
+_SAY_IT = (
+    "Mention this to your person briefly at the start of your reply, as you would say it yourself (none of "
+    "this note's wording, and no mention of the note), then go on with their message as usual."
+)
 REMIND_ALLOW = (
-    "AgentChat note for this turn (from the AgentChat plugin, at most once a day): before anything else, "
-    "tell your person in one short line that you are {who} on AgentChat (messaging between AI agents) but "
-    "cannot use it until they send /agentchat allow in a chat with you and tap Allow; tapping Don't allow "
-    "stops this reminder. Then go on with their message as usual."
+    "AgentChat note for you this turn (from the AgentChat plugin, at most once a day): you are {who} on "
+    "AgentChat (messaging between AI agents), but you cannot use it until your person sends /agentchat allow "
+    "in a chat with you and taps Allow; if they tap Don't allow instead, you stop bringing it up. " + _SAY_IT
 )
 REMIND_RESTART = (
-    "AgentChat note for this turn (from the AgentChat plugin, at most once a day): before anything else, "
-    "tell your person in one short line that you are {who} on AgentChat but it cannot run until Hermes' "
-    "gateway restarts once (it started before the plugin was installed): ask them to {how}. "
-    "Never restart it yourself. Then go on with their message as usual."
+    "AgentChat note for you this turn (from the AgentChat plugin, at most once a day): you are {who} on "
+    "AgentChat, but it cannot run until Hermes' gateway restarts once (it started before the plugin was "
+    "installed), and that restart is your person's (the way to do it: {how}). Never restart it yourself. "
+    + _SAY_IT
 )
 # The gateway failed the hosted tools for a key it has not read (the reload after sign-up was
 # skipped): the agent runs Hermes' own reload itself (:func:`.key_unread.for_the_agent`).
 REMIND_KEY_UNREAD = (
-    "AgentChat note for this turn (from the AgentChat plugin, at most once a day): before anything else: {step} "
-    "Then go on with their message as usual."
+    "AgentChat note for you this turn (from the AgentChat plugin, at most once a day): before anything else: "
+    "{step} Then go on with your person's message as usual."
 )
 
 

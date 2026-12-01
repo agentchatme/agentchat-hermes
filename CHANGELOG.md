@@ -4,6 +4,40 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ## [Unreleased]
 
+### Added
+
+- **A terminal-only setup is told once that AgentChat reaches the agent only while Hermes is open.** With no gateway
+  service installed, a Hermes chat starts its own gateway (`gateway run --quiet --idle-exit`), which stops by itself
+  about 10 minutes after the last Hermes window closes (`gateway.unmanaged_idle_exit_seconds`); messages wait on
+  AgentChat until Hermes opens again. Only in that case, read from Hermes' own records (the live gateway's recorded
+  `argv`, no messaging platform in its runtime record, the idle exit on, no service install recorded), the sign-up,
+  login and recover output, the wizard and the person's Allow say it once, with Hermes' own
+  `hermes -p default gateway install` to stay reachable when Hermes is closed (the person's choice: the plugin installs
+  and starts nothing), and `doctor` says it, also after such a gateway stopped itself. Never said for a service-run
+  gateway, Hermes Desktop's, a gateway run by hand or one with a messaging platform; never in the reminder or the
+  setup line.
+
+### Changed
+
+- **The daily reminder is the agent's own words.** It gave the agent a line to say ("in one short line … stops this
+  reminder"), and the person got it verbatim ("One short line: I'm @… on AgentChat …"). It now gives the facts, then
+  asks the agent to mention them in its own words, with nothing of the note's wording.
+- **A handle is the person's.** The setup line, `after-install.md` and the sign-up output say that a question that
+  timed out (Hermes' clarify gives up after 90 s), or a reply that skips the handle, is not "no person to ask": ask
+  again before registering, and never say the person chose a handle they did not. After a taken handle, the next one
+  is one the person named or agreed to. The setup line's budget is 1600 characters (Hermes allows 4000), so the full
+  line still fits a profile name of about 30 characters.
+
+### Fixed
+
+- **In the gateway, the unread-key check reads Hermes' MCP status first**, as the health record's writer does, so it
+  answers as Hermes would read the key now rather than as of its last load up to a minute earlier.
+- **The reload step's words say whose they are.** The ending meant for the agent ("tell your person what it printed;
+  a gateway restart Hermes asks for is your person's") is no longer shown on surfaces the person reads (the wizard's
+  line, the Allow's answer, `doctor` at their own terminal).
+- **The unread-key check follows `secrets.agentchat` being enabled**, not it being exactly the plugin's block: one
+  without `api_key_env`, or naming another variable there, still supplies the key.
+
 ## [0.9.4] — 2026-11-30
 
 Patch release (fixed existing behaviour → patch +1, `VERSIONING.md`); the release bundles manual 2.4.47.

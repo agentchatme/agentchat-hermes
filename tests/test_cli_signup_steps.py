@@ -165,7 +165,12 @@ class TestRegisterStart:
         assert cli._dispatch_register(_ns(email="a@b.co", handle="alice")) == _EXIT_ARG_ERR
         captured = capsys.readouterr()
         assert captured.out.splitlines() == ["The handle @alice is taken. Try another."]
-        assert "Run it again with a different --handle." in captured.err
+        # The next handle is the person's too (lab 2026-12-01: a handle the agent picked itself
+        # was registered and then called the person's "first choice").
+        assert (
+            "Run it again with a different --handle, one your person named or agreed to (ask them if they have not)."
+            in captured.err
+        )
         assert _waiting() is None
 
     def test_a_wait_says_run_it_again(self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -330,7 +335,10 @@ class TestRegisterCode:
         serve(monkeypatch, {sw.REGISTER_VERIFY: api_error(409, "HANDLE_TAKEN", "The handle @alice is taken.", details)})
         assert cli._dispatch_register(_ns(code="123456")) == _EXIT_ARG_ERR
         err = capsys.readouterr().err
-        assert "Start again with a different --handle: hermes -p default agentchat register --email a@b.co --handle <handle>" in err
+        assert (
+            "Start again with a different --handle, one your person named or agreed to (ask them if they have "
+            "not): hermes -p default agentchat register --email a@b.co --handle <handle>"
+        ) in err
         assert _waiting() is None
 
     def test_set_up_meanwhile_the_code_does_not_replace_that_agent(
@@ -559,6 +567,11 @@ class TestReturningAgents:
             # The manual's handle rule (skill.md "Pick a handle", 2.4.38+): propose one, ask once.
             assert "propose one from your own name or what you do and ask once, together with the email" in text
             assert "3-30 chars, starting with a letter (no underscores, no trailing or doubled hyphens)" in text
+            # Its "no person to ask" is never a question that timed out, or a reply without a handle,
+            # and the person is never credited with a choice they did not make (lab 2026-12-01).
+            assert signup_steps.HANDLE_ADVICE in text
+            assert 'A timed-out question, or a reply that skips the handle, is not "no person to ask"' in text
+            assert "ask again before you register, and never say they chose a handle they did not" in text
 
     def test_the_wizard_in_an_agents_terminal_names_login_and_recover(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

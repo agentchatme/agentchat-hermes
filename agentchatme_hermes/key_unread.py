@@ -65,14 +65,20 @@ def reload_commands(home: Path) -> tuple[str, str]:
     return f"{hermes} plugins disable {PLUGIN_NAME}", f"{hermes} plugins enable {PLUGIN_NAME}"
 
 
-def reload_steps(home: Path) -> str:
-    """The step in words: the two commands, what to do when the second did not finish (each is a
-    full Hermes transaction; AgentChat stays off between them), and whose a restart is."""
+def reload_steps(home: Path, *, agent: bool) -> str:
+    """The step in words: the two commands, and what to do when the second did not finish (each is
+    a full Hermes transaction; AgentChat stays off between them). ``agent``: the words are for the
+    agent, who runs them in its own terminal, so they end with what is its person's (what it could
+    not finish, a restart Hermes asks for); a person reading them (the wizard, the Allow's answer,
+    doctor at their terminal) is not told to tell their person."""
     off, on = reload_commands(home)
-    return (
-        f"run `{off}`, then `{on}` (if that does not say the plugin is enabled, run it once more; if it still "
-        "does not, tell your person what it printed; a gateway restart Hermes asks for is your person's)"
-    )
+    again = f"run `{off}`, then `{on}` (if that does not say the plugin is enabled, run it once more"
+    if agent:
+        return again + (
+            "; if it still does not, tell your person what it printed; a gateway restart Hermes asks for is "
+            "your person's)"
+        )
+    return again + ")"
 
 
 def remedy(home: Path, *, agent: bool | None = None) -> str:
@@ -88,7 +94,10 @@ def remedy(home: Path, *, agent: bool | None = None) -> str:
         f"or ask your person to {restart_words.how(home=home)}" if agent
         else f"or restart the gateway: {restart_words.how(home=home)}"
     )
-    return f"{reload_steps(home)}: Hermes loads the plugin again and reads the key, with no restart; {restart}"
+    return (
+        f"{reload_steps(home, agent=agent)}: Hermes loads the plugin again and reads the key, with no restart; "
+        f"{restart}"
+    )
 
 
 # Hermes has the key now, but a connect it failed earlier waits out Hermes' own cooldown (30 s,
@@ -106,7 +115,7 @@ def for_the_agent(home: Path) -> str:
     return (
         "The running gateway has not read your AgentChat key (it was saved after the gateway loaded the "
         "plugin), so the gateway cannot connect your AgentChat tools and AgentChat messages that wake you go "
-        f"unanswered. In your own terminal, {reload_steps(home)}: Hermes loads the plugin again and reads the "
+        f"unanswered. In your own terminal, {reload_steps(home, agent=True)}: Hermes loads the plugin again and reads the "
         "key, with no restart and no turn stopped. If you cannot run them, ask your person to "
         f"{restart_words.how(home=home)}."
     )
@@ -118,19 +127,21 @@ def for_the_person(home: Path) -> str:
 
     return (
         "the running gateway has not read the AgentChat key yet (it was saved after the gateway loaded the "
-        f"plugin), so it cannot connect them: your agent can {reload_steps(home)} (no restart), or "
+        f"plugin), so it cannot connect them: your agent can {reload_steps(home, agent=False)} (no restart), or "
         f"{restart_words.how(home=home)}"
     )
 
 
-def source_is_ours() -> bool:
-    """``secrets.agentchat`` in the profile's config.yaml (the one in scope) is the plugin's and on:
-    only then does Hermes read the hosted tools' key from the key file. Otherwise the secrets line
-    (doctor) says what is wrong, not this module."""
+def source_on() -> bool:
+    """``secrets.agentchat`` in the profile's config.yaml (the one in scope) turns the key source on
+    (``enabled: true``, whoever wrote the block): then Hermes reads the hosted tools' key from the
+    key file. Not only the plugin's own block: one without ``api_key_env``, or naming another
+    variable there (which only changes what Hermes strips from the agent's commands), supplies the
+    key all the same. Otherwise the secrets line (doctor) says what is wrong, not this module."""
     try:
-        from .secrets_registration import inspect_block
+        from .secrets_registration import inspect_source_enabled
 
-        return inspect_block() == "ours"
+        return inspect_source_enabled()
     except Exception:
         return False
 
@@ -218,18 +229,25 @@ def say_unmatched(error: str | None) -> None:
 
 def gateway_has_not_read_key(home: Path, *, api_base: str) -> bool:
     """Has the gateway serving ``home``'s profile not read the saved key for the hosted tools? Only
-    with ``secrets.agentchat`` the plugin's (:func:`source_is_ours`) and a key in the file. In the
-    gateway process, Hermes' own value of the variable (:func:`hermes_reads_key`; call it in the
-    profile's scope); elsewhere (a terminal chat, a CLI), the gateway's health record, where the
-    gateway publishes that reading every minute (``hosted_tools.key_read``). Known before Hermes
-    tries the tools' entry, and right after it has read the key, whatever its retry cooldown.
-    Reads only; never raises."""
+    with the key source on (:func:`source_on`) and a key in the file. In the gateway process,
+    Hermes' own value of the variable (:func:`hermes_reads_key`; call it in the profile's scope),
+    read right after Hermes' status of the hosted tools, in the health writer's order
+    (:meth:`.agent_invoker.AgentInvoker.hosted_tools_status`): that status read loads the MCP
+    config the way Hermes does, its own secret load included (``tools.mcp_tool_config
+    ._load_mcp_config``), so the answer is Hermes' now, not as of its last load up to a minute
+    ago. Elsewhere (a terminal chat, a CLI), the gateway's health record, where the gateway
+    publishes that reading every minute (``hosted_tools.key_read``). Known before Hermes tries the
+    tools' entry, and right after it has read the key, whatever its retry cooldown. Reads only;
+    never raises."""
     try:
-        if not key_file_holds_key(home) or not source_is_ours():
+        if not key_file_holds_key(home) or not source_on():
             return False
         from .leader_lock import is_hermes_gateway_process
 
         if is_hermes_gateway_process():
+            from .hosted_tools import hosted_server_state
+
+            hosted_server_state()
             return hermes_reads_key(home) is False
         return gateway_key_read(home, api_base=api_base) is False
     except Exception:
