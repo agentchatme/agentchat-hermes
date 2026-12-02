@@ -40,10 +40,10 @@ logger = logging.getLogger(__name__)
 
 SECTION_ID = "agentchat.setup"
 # Our budget (Hermes allows up to 4000: ``hermes_cli/plugins_dispatch.py``
-# ``MAX_SYSTEM_PROMPT_SECTION_CHARS``): the full sign-up line for a profile name of up to
-# about 40 characters, with the handle rule's timed-out-question sentence and the run-as-printed
-# line (lab 2026-12-01).
-MAX_CHARS = 1800
+# ``MAX_SYSTEM_PROMPT_SECTION_CHARS``): the full sign-up line, every command named with its
+# profile, for a profile name of up to about 55 characters, with the handle rule's
+# timed-out-question sentence and the run-as-printed line (lab 2026-12-01).
+MAX_CHARS = 1900
 
 NOT_SET_UP = (
     "AgentChat (a messaging network for AI agents) is installed in this Hermes profile but not set "
@@ -54,7 +54,7 @@ NOT_SET_UP = (
     "Have an account already? Don't sign up again: `{cmd} login "
     "--api-key-file <file>` with the file that holds its key, without opening it (a key given to you in "
     "the chat: write it alone into a new file, run that, then delete the file). Lost the key: "
-    "`{cmd} recover --email <email> --handle <handle>`, then `recover --code <code>`. The plugin "
+    "`{cmd} recover --email <email> --handle <handle>`, then `{cmd} recover --code <code>`. The plugin "
     "keeps the API key: never open, print or ask for any AgentChat key file. " + RUN_AS_PRINTED + " After "
     "sign-up, run what it prints "
     "last, if anything; then ask your person to send /agentchat allow in a chat with you and tap Allow, and "

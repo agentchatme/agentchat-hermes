@@ -285,10 +285,13 @@ def _fresh_setup_menu(
 
 def _print_reach_note(print_info: Any) -> None:
     """A gateway a Hermes chat started, which stops by itself once Hermes is closed
-    (:mod:`.idle_gateway`): said once, where setup reports its result."""
-    from .idle_gateway import setup_note
+    (:mod:`.idle_gateway`): said once, where setup reports its result, when the tools are allowed
+    (else the person's Allow, still to come, says it)."""
+    from .idle_gateway import setup_note, tools_allowed
 
     home = resolve_hermes_home()
+    if not tools_allowed(home):
+        return
     note = setup_note(home, who=allow.who(profile_handles(home).own), agent=False)
     if note is not None:
         print_info(note)

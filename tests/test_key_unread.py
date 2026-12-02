@@ -244,16 +244,10 @@ class TestTheGatewayHasNotReadTheKey:
         _hermes_reads(monkeypatch, None)
         assert not key_unread.gateway_has_not_read_key(home, api_base=_BASE), "not known: nothing said"
 
-    def test_in_the_gateway_hermes_status_is_read_first_as_the_health_writer_does(
-        self, monkeypatch: pytest.MonkeyPatch, home: Path
-    ) -> None:
-        """Review of 0.9.4: Hermes' status read loads the MCP config, its own secret load included,
-        so the variable is compared as Hermes would read it now, not as of its last load."""
-        order: list[str] = []
-        monkeypatch.setattr(hosted_tools, "hosted_server_state", lambda entry=None: order.append("status"))
-        monkeypatch.setattr(key_unread, "hermes_reads_key", lambda where: order.append("read") or False)
+    def test_in_the_gateway_hermes_mcp_status_is_not_read(self, monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
+        """Review of #90: Hermes' own value of the variable alone; no MCP status read is added for it."""
+        monkeypatch.setattr(hosted_tools, "hosted_server_state", lambda entry=None: pytest.fail("not read here"))
         assert key_unread.gateway_has_not_read_key(home, api_base=_BASE)
-        assert order == ["status", "read"]
 
     def test_not_ours_or_no_key_is_never_unread(self, monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
         monkeypatch.setattr(key_unread, "source_on", lambda: False)

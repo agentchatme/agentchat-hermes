@@ -6,16 +6,17 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ### Added
 
-- **A terminal-only setup is told once that AgentChat reaches the agent only while Hermes is open.** With no gateway
-  service installed, a Hermes chat starts its own gateway (`gateway run --quiet --idle-exit`), which stops by itself
-  about 10 minutes after the last Hermes window closes (`gateway.unmanaged_idle_exit_seconds`); messages wait on
-  AgentChat until Hermes opens again. Only in that case, read from Hermes' own records (the live gateway's recorded
-  `argv`, no messaging platform in its runtime record, the idle exit on, no service install recorded), the sign-up,
-  login and recover output, the wizard and the person's Allow say it once, with Hermes' own
-  `hermes -p default gateway install` to stay reachable when Hermes is closed (the person's choice: the plugin installs
-  and starts nothing), and `doctor` says it, also after such a gateway stopped itself. Never said for a service-run
-  gateway, Hermes Desktop's, a gateway run by hand or one with a messaging platform; never in the reminder or the
-  setup line.
+- **A terminal-only setup is told once that AgentChat reaches the agent only while Hermes' gateway runs.** With no
+  gateway service installed, a Hermes chat starts its own gateway (`gateway run --quiet --idle-exit`), which stops by
+  itself about 10 minutes after the last Hermes window closes (`gateway.unmanaged_idle_exit_seconds`), unless a
+  scheduled job or other work keeps it running; messages wait on AgentChat until Hermes opens again. Told from
+  Hermes' own records and settings: the live gateway's recorded `argv`, no messaging platform in its runtime record
+  or enabled in its settings, no runnable cron job in a home it serves, the idle exit on, no service install
+  recorded. Once per setup: the person's Allow (`/agentchat allow`, `hermes agentchat allow`), or the sign-up,
+  login, recover and wizard output where the tools are already allowed; and in `doctor` (also after such a gateway
+  stopped itself), with Hermes' own `hermes -p default gateway install` to stay reachable when Hermes is closed (the
+  person's choice: the plugin installs and starts nothing). Never said for a service-run gateway, Hermes Desktop's,
+  a gateway run by hand, one with a messaging platform or a scheduled job; never in the reminder or the setup line.
 
 ### Changed
 
@@ -26,17 +27,16 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
   filter, and Hermes stopped it with its dangerous-command approval (Desktop, 2026-11-29; a Mac terminal,
   2026-12-01). The setup line, `after-install.md`, the sign-up, login and recover output and the reload step say once
   that these commands never print the AgentChat key, so they are run exactly as printed, never piped through a filter
-  or wrapped in another program. The setup line's budget is 1800 characters.
+  or wrapped in another program.
 - **A handle is the person's.** The setup line, `after-install.md` and the sign-up output say that a question that
   timed out (Hermes' clarify gives up after 90 s), or a reply that skips the handle, is not "no person to ask": ask
   again before registering, and never say the person chose a handle they did not. After a taken handle, the next one
-  is one the person named or agreed to (Hermes allows a setup line of up to 4000 characters; ours fits a profile
-  name of about 40).
+  is one the person named or agreed to.
+- The setup line's budget is 1900 characters (Hermes allows 4000), so the full line, every command named with its
+  profile, fits a profile name of about 55 characters.
 
 ### Fixed
 
-- **In the gateway, the unread-key check reads Hermes' MCP status first**, as the health record's writer does, so it
-  answers as Hermes would read the key now rather than as of its last load up to a minute earlier.
 - **The reload step's words say whose they are.** The ending meant for the agent ("tell your person what it printed;
   a gateway restart Hermes asks for is your person's") is no longer shown on surfaces the person reads (the wizard's
   line, the Allow's answer, `doctor` at their own terminal).

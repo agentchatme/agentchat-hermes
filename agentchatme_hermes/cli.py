@@ -3073,13 +3073,17 @@ def _print_recovery_success(
 
 def _print_reach_note(handle: str | None) -> None:
     """Where setup reports its result: a gateway a Hermes chat started, which stops by itself
-    once Hermes is closed (:mod:`.idle_gateway`), said once. Printed before the line that says
-    how the key comes into use, whose commands the agent runs last: this note's command is the
-    person's choice, never the agent's."""
-    from .idle_gateway import setup_note
+    once Hermes is closed (:mod:`.idle_gateway`). Once per setup: only when the tools are allowed
+    already (the person answered here, or allowed them before); otherwise the person's Allow,
+    still to come, says it. Printed before the line that says how the key comes into use, whose
+    commands the agent runs last: this note's command is the person's choice, never the agent's."""
+    from .idle_gateway import setup_note, tools_allowed
     from .profile_scope import resolve_hermes_home
 
-    note = setup_note(resolve_hermes_home(), who=allow.who(handle))
+    home = resolve_hermes_home()
+    if not tools_allowed(home):
+        return
+    note = setup_note(home, who=allow.who(handle))
     if note is not None:
         _printline(note)
         _printline("")

@@ -2465,9 +2465,19 @@ def test_only_a_chats_own_start_carries_the_flag_the_plugin_reads() -> None:
 def _spawn_gateway(home: Path, monkeypatch: pytest.MonkeyPatch, *, idle_exit: bool) -> Any:
     """A gateway started by Hermes' own spawner, as a chat (``idle_exit=True``) or Hermes Desktop
     (``False``) starts it. On macOS as the plain child Hermes falls back to without a launchd GUI
-    session (``start_gateway_job`` returning ``None``): a test leaves no launchd job behind."""
+    session (``start_gateway_job`` returning ``None``): a test leaves no launchd job behind.
+
+    Hermes keeps its per-OS-user gateway locks and host record outside any profile home
+    (``gateway/status.py`` ``_get_lock_dir``: ``HERMES_GATEWAY_LOCK_DIR``, else
+    ``$XDG_STATE_HOME/hermes/gateway-locks``, else ``~/.local/state/…``), where the machine's own
+    Hermes keeps its host gateway's: the test's gateway gets a folder of its own (review of #90)."""
     import sys
 
+    user = home.parent / "os-user"
+    (user / "state").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HERMES_GATEWAY_LOCK_DIR", str(user / "gateway-locks"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(user / "state"))
+    monkeypatch.setenv("HOME", str(user))
     start = _import("hermes_cli.gateway_runtime_start")
     if sys.platform == "darwin":
         monkeypatch.setattr(start, "start_gateway_job", lambda *a, **k: None)
@@ -2545,6 +2555,21 @@ def test_a_gateway_a_chat_starts_is_told_and_desktops_is_not(
         assert idle_gateway.find(_hermes_home) == idle_gateway.IdleGateway(
             home=_hermes_home, seconds=900.0, pid=child.pid
         )
+        # A scheduled job keeps the gateway up (review of #90): Hermes' own cron store and idle
+        # check agree with the plugin's reading, job by job.
+        jobs = _import("cron.jobs")
+        idle = _import("gateway.run_idle_exit")
+        with jobs.use_cron_store(_hermes_home):
+            job = jobs.create_job(prompt="say hi", schedule="every 1d", name="daily")
+        assert idle._cron_busy([_hermes_home]) is not None
+        assert idle_gateway.find(_hermes_home) is None, "a scheduled job keeps it running"
+        with jobs.use_cron_store(_hermes_home):
+            jobs.pause_job(job["id"])
+        assert idle._cron_busy([_hermes_home]) is None
+        assert idle_gateway.find(_hermes_home) is not None, "a paused job does not"
+        with jobs.use_cron_store(_hermes_home):
+            jobs.remove_job(job["id"])
+        assert idle_gateway.find(_hermes_home) is not None
     finally:
         _stop_gateway(child)
 
@@ -2585,3 +2610,32 @@ def test_a_chat_started_gateway_stops_itself_and_doctor_still_says_why(
     assert stopped == idle_gateway.IdleGateway(home=_hermes_home, seconds=4.0, pid=None)
     line = idle_gateway.doctor_line(_hermes_home, who="@contract", agent=False)
     assert line is not None and line.startswith("No gateway runs for this profile now: the last one was started")
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "telegram:\n  enabled: true\n  token: contract-token\n",
+        "platforms:\n  telegram:\n    enabled: true\n    token: contract-token\n",
+        "gateway:\n  platforms:\n    telegram:\n      enabled: true\n      token: contract-token\n",
+        "gateway:\n  telegram:\n    enabled: true\n    token: contract-token\n",
+    ],
+)
+def test_a_platform_hermes_enables_from_the_settings_is_read_as_enabled(
+    _hermes_home: Path, monkeypatch: pytest.MonkeyPatch, block: str
+) -> None:
+    """Where Hermes' loader takes a platform block from (``gateway/config_loader.py``), the
+    plugin's reading of the settings finds it enabled, as Hermes' idle check counts it
+    (``_messaging_busy``: every platform enabled in the gateway's config)."""
+    from agentchatme_hermes import idle_gateway
+
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    (_hermes_home / "config.yaml").write_text(block, encoding="utf-8")
+    platform_config = _import("gateway.config")
+    loaded = platform_config.load_gateway_config()
+    enabled = [p.value for p, c in loaded.platforms.items() if getattr(c, "enabled", False)]
+    assert "telegram" in enabled, (block, enabled)
+    settings = _import("hermes_cli.config").load_config()
+    assert idle_gateway._platform_enabled(settings)
+    (_hermes_home / "config.yaml").write_text("telegram:\n  reactions: false\n", encoding="utf-8")
+    assert not idle_gateway._platform_enabled(_import("hermes_cli.config").load_config())

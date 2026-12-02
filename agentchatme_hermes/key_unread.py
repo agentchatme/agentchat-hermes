@@ -237,24 +237,17 @@ def say_unmatched(error: str | None) -> None:
 def gateway_has_not_read_key(home: Path, *, api_base: str) -> bool:
     """Has the gateway serving ``home``'s profile not read the saved key for the hosted tools? Only
     with the key source on (:func:`source_on`) and a key in the file. In the gateway process,
-    Hermes' own value of the variable (:func:`hermes_reads_key`; call it in the profile's scope),
-    read right after Hermes' status of the hosted tools, in the health writer's order
-    (:meth:`.agent_invoker.AgentInvoker.hosted_tools_status`): that status read loads the MCP
-    config the way Hermes does, its own secret load included (``tools.mcp_tool_config
-    ._load_mcp_config``), so the answer is Hermes' now, not as of its last load up to a minute
-    ago. Elsewhere (a terminal chat, a CLI), the gateway's health record, where the gateway
-    publishes that reading every minute (``hosted_tools.key_read``). Known before Hermes tries the
-    tools' entry, and right after it has read the key, whatever its retry cooldown. Reads only;
-    never raises."""
+    Hermes' own value of the variable (:func:`hermes_reads_key`; call it in the profile's scope);
+    elsewhere (a terminal chat, a CLI), the gateway's health record, where the gateway publishes
+    that reading every minute (``hosted_tools.key_read``). Known before Hermes tries the tools'
+    entry, and right after it has read the key, whatever its retry cooldown. Reads only; never
+    raises."""
     try:
         if not key_file_holds_key(home) or not source_on():
             return False
         from .leader_lock import is_hermes_gateway_process
 
         if is_hermes_gateway_process():
-            from .hosted_tools import hosted_server_state
-
-            hosted_server_state()
             return hermes_reads_key(home) is False
         return gateway_key_read(home, api_base=api_base) is False
     except Exception:

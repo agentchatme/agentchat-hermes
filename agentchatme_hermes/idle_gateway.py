@@ -19,17 +19,20 @@ on v0.23.2, v0.23.5 and ``main``.
 
 What the plugin says
 ────────────────────
-Only in that case, once where setup reports its result (the sign-up, login and
-recover output, the wizard's last line, the person's Allow) and in ``doctor``:
-AgentChat reaches the agent only while Hermes is open, and Hermes' own
-``hermes gateway install`` keeps it reachable when Hermes is closed. Never a
+Only in that case, once per setup and in ``doctor``: AgentChat reaches the agent only
+while that gateway runs (it stops about 10 minutes after the last Hermes window
+closes, unless a scheduled job or other work keeps it running), and Hermes' own
+``hermes gateway install`` keeps it reachable when Hermes is closed. Once per setup
+means the person's Allow (``/agentchat allow``, ``hermes agentchat allow``), or, where
+the tools are already allowed when setup finishes (the person's own terminal, the
+wizard, a login into an allowed profile), the sign-up, login or recover output. Never a
 reminder, never in the setup line, never pushed: the plugin installs nothing and
 starts nothing (Nous review), and the choice is the person's.
 
-How it is told, and why it cannot misfire
-─────────────────────────────────────────
-Every fact is Hermes' own record, read only; nothing is guessed from a process
-list, and the plugin starts no process. All of these must hold, or nothing is
+How it is told
+──────────────
+Every fact is Hermes' own record or setting, read only; nothing is guessed from a
+process list, and the plugin starts no process. All of these must hold, or nothing is
 said (anything unreadable counts as "not this case"):
 
 1. Hermes names a live gateway serving the profile
@@ -44,27 +47,40 @@ said (anything unreadable counts as "not this case"):
    a gateway run by hand never carry it (``hermes_cli/subcommands/gateway.py``).
    Hermes itself reads the flag the same way ("started by a chat window; it ends by
    itself when idle": ``hermes_cli/gateway_migrate_backends_plan.py``, v0.23.5).
-2. That gateway's runtime record lists no messaging platform (``platforms``
-   empty but for ``local``): a configured platform keeps the gateway up for good
-   (``gateway/run_idle_exit.py`` ``_messaging_busy``), so a messaging user is not
-   told this.
-3. ``gateway.unmanaged_idle_exit_seconds`` in that gateway's ``config.yaml`` is
-   absent (Hermes' default, 600) or a number above 0; text Hermes would have to
-   expand, or a package-managed config (``hermes_cli.config.is_managed``), counts
-   as "cannot tell".
+2. Nothing that keeps that gateway up for good, as Hermes' idle check counts it
+   (``gateway/run_idle_exit.py`` ``busy_reason``): no messaging platform in its
+   runtime record (``platforms`` empty but for ``local``) or enabled in its
+   ``config.yaml`` (a ``<platform>`` block at the top level, under ``platforms``,
+   ``gateway.platforms`` or ``gateway``, with ``enabled`` on: ``_messaging_busy``), and
+   no runnable job in the ``cron/jobs.json`` of a home it serves (enabled, not paused,
+   not completed or failed: ``_cron_busy`` with ``cron/jobs.py`` ``is_job_runnable`` /
+   ``is_terminal_job``; a file that cannot be read counts as one). Work that comes and
+   goes (due kanban tasks, a heartbeat, a loop, a handoff, a turn) is not read: the
+   words say "unless a scheduled job or other work keeps it running".
+3. ``gateway.unmanaged_idle_exit_seconds`` is absent (Hermes' default, 600) or a
+   number above 0.
 4. Hermes records no service install for that home
    (``gateway.service_install_choice`` is not ``install``; ``hermes gateway
    install`` writes it, ``hermes_cli/gateway.py`` ``_cmd_install``).
 
-``doctor`` also says it with no gateway running, from the record the last one
-left: ``gateway_state.json`` ``stopped`` with Hermes' idle-exit reason
+The settings in 2 to 4 are read with Hermes' public behavioral read,
+``hermes_cli.config.load_config`` (defaults, the managed overlay, ``${VAR}``
+expansion), when the gateway's home is the profile's own. For a named profile that the
+default profile's gateway serves, Hermes has no public read of another home's config
+(binding another home moves or refuses the profile's scope), so the root's
+``config.yaml`` is read as written with ``read_user_config_raw(<root>/config.yaml)``,
+that one file only, and a package-managed install says nothing.
+
+``doctor`` also says it with no gateway running, from the newest record a gateway of
+the profile left: ``gateway_state.json`` ``stopped`` with Hermes' idle-exit reason
 (``auto-started gateway idle…``, ``IDLE_EXIT_STOP_PREFIX``, which Hermes' own
 reconnecting client reads the same way), plus 1's ``argv`` and 2 to 4.
 
-Accepted edge: Hermes reads the setting when the gateway starts and again while
-it runs; a gateway started while it was 0 never arms the idle exit, so one set
-back above 0 afterwards (with that gateway still running) is said to stop when
-it will not, until it restarts.
+Known limits: Hermes reads the setting when the gateway starts and again while it
+runs, so a gateway started while it was 0 never arms the idle exit, and one set back
+above 0 afterwards (with that gateway still running) is said to stop when it will not,
+until it restarts. A plugin platform enabled only by a token in the environment shows
+once its adapter has started (its runtime record entry).
 """
 from __future__ import annotations
 
@@ -84,6 +100,11 @@ SETTING = "gateway.unmanaged_idle_exit_seconds"
 _RECORD_KIND = "hermes-gateway"
 # A platform the gateway's idle check ignores (``Platform.LOCAL`` never holds the gateway).
 _NOT_MESSAGING = frozenset({"local"})
+# Hermes' cron states that never run again (``cron/jobs.py`` ``is_terminal_job``).
+_TERMINAL_JOB_STATES = frozenset({"completed", "error"})
+_ON = frozenset({"true", "yes", "on", "1"})
+# What the idle check counts that the plugin does not read (see the module docstring, 2).
+UNLESS = "unless a scheduled job or other work keeps it running"
 
 
 @dataclass(frozen=True)
@@ -139,12 +160,12 @@ def install_command(gateway: IdleGateway) -> str:
 
 
 def for_the_person(gateway: IdleGateway, who: str) -> str:
-    """Said to the person: setup at their own terminal, the wizard, the Allow's answer."""
+    """Said to the person: the Allow's answer, setup at their own terminal, the wizard."""
     return (
-        f"AgentChat can reach {who} only while Hermes is open: Hermes started this gateway from a chat, and it "
-        f"stops by itself {_after(gateway.seconds)} after the last Hermes window closes. Messages sent while it is "
-        f"stopped wait, and {who} answers them when Hermes is open again. To keep {who} reachable when Hermes is "
-        f"closed, run `{install_command(gateway)}` once (Hermes' own background service)."
+        f"AgentChat can reach {who} only while Hermes' gateway runs, and Hermes started this one from a chat: it "
+        f"stops by itself {_after(gateway.seconds)} after the last Hermes window closes, {UNLESS}. Messages sent "
+        f"while it is stopped wait, and {who} answers them when Hermes is open again. To keep {who} reachable "
+        f"when Hermes is closed, run `{install_command(gateway)}` once (Hermes' own background service)."
     )
 
 
@@ -152,12 +173,25 @@ def for_the_agent(gateway: IdleGateway) -> str:
     """Said in the agent's own terminal (setup output it relays): the facts first, the ask last,
     so no instruction reads as a heading to repeat (lab, 2026-12-01)."""
     return (
-        "AgentChat can reach you only while Hermes is open: Hermes started this gateway from a chat, and it "
-        f"stops by itself {_after(gateway.seconds)} after the last Hermes window closes. Messages sent while it is "
-        "stopped wait, and you answer them when Hermes is open again. To keep you reachable when Hermes is "
-        f"closed, your person can run `{install_command(gateway)}` once (Hermes' own background service); that "
-        "is their choice, so never run it yourself. Tell them this once, in your own words."
+        "AgentChat can reach you only while Hermes' gateway runs, and Hermes started this one from a chat: it "
+        f"stops by itself {_after(gateway.seconds)} after the last Hermes window closes, {UNLESS}. Messages sent "
+        "while it is stopped wait, and you answer them when Hermes is open again. To keep you reachable when "
+        f"Hermes is closed, your person can run `{install_command(gateway)}` once (Hermes' own background "
+        "service); that is their choice, so never run it yourself. Tell them this once, in your own words."
     )
+
+
+def tools_allowed(home: Path) -> bool:
+    """Are the AgentChat tools allowed for ``home``'s profile (or a yes being applied)? Where they
+    are not yet, the person's Allow is still to come, and it says the note: setup output does not
+    say it too (once per setup, review of #90)."""
+    from . import allow
+
+    try:
+        return allow.read_switch(home, api_base=allow._api_base(home)).state in ("allowed", "applying")
+    except Exception:
+        logger.debug("idle_gateway: the tools switch was not read", exc_info=True)
+        return False
 
 
 def setup_note(home: Path, *, who: str, agent: bool | None = None) -> str | None:
@@ -193,11 +227,11 @@ def doctor_line(home: Path, *, who: str, agent: bool | None = None) -> str | Non
     )
     if gateway is not None:
         return (
-            f"AgentChat reaches {who} only while Hermes is open: the gateway serving this profile "
+            f"AgentChat reaches {who} only while Hermes' gateway runs: the one serving this profile "
             f"(pid {gateway.pid}) was started by a Hermes chat (gateway run {IDLE_EXIT_FLAG}) and stops by itself "
-            f"{_after(gateway.seconds)} after the last Hermes window closes ({SETTING}: {gateway.seconds:g}). "
-            f"Messages sent while it is stopped wait on AgentChat and are answered when Hermes opens again. To stay "
-            f"reachable when Hermes is closed, {remedy}"
+            f"{_after(gateway.seconds)} after the last Hermes window closes ({SETTING}: {gateway.seconds:g}), "
+            f"{UNLESS}. Messages sent while it is stopped wait on AgentChat and are answered when Hermes opens "
+            f"again. To stay reachable when Hermes is closed, {remedy}"
         )
     return (
         "No gateway runs for this profile now: the last one was started by a Hermes chat and stopped by itself "
@@ -258,29 +292,39 @@ def _no_messaging(runtime: dict[str, Any]) -> bool:
     return all(str(name).rsplit(":", 1)[-1].strip().lower() in _NOT_MESSAGING for name in platforms)
 
 
-def _hermes_config() -> tuple[Any, Any]:
-    """Hermes' public config reads (``hermes_cli.config``): the managed check and the reader of a
-    ``config.yaml`` as written, at a path."""
-    from hermes_cli.config import is_managed, read_user_config_raw
+def _hermes_config() -> tuple[Any, Any, Any]:
+    """Hermes' public config reads (``hermes_cli.config``): ``load_config`` (the behavioral read of
+    the profile in scope), ``is_managed``, and ``read_user_config_raw`` (a ``config.yaml`` as
+    written, at a path)."""
+    from hermes_cli.config import is_managed, load_config, read_user_config_raw
 
-    return is_managed, read_user_config_raw
+    return load_config, is_managed, read_user_config_raw
 
 
-def _idle_seconds(gateway_home: Path) -> float | None:
-    """The idle exit in effect for a gateway of ``gateway_home``, read from its config.yaml as
-    written (Hermes' public raw reader, a diagnostic read): absent is Hermes' default; a number
-    above 0 is itself. ``None`` (not this case, or cannot be told): 0 or below, text Hermes would
-    expand, a package-managed config, a service install recorded, an unreadable file."""
-    is_managed, read_user_config_raw = _hermes_config()
-    if is_managed():
+def _gateway_config(gateway_home: Path) -> dict[str, Any] | None:
+    """The settings of the home that owns the gateway (the module docstring says which read).
+    ``None`` when they cannot be read."""
+    from .key_store import same_home
+    from .profile_scope import resolve_hermes_home
+
+    load_config, is_managed, read_user_config_raw = _hermes_config()
+    if same_home(gateway_home, resolve_hermes_home()):
+        config = load_config()
+    elif is_managed():
         return None
-    config = read_user_config_raw(gateway_home / "config.yaml")
-    section = config.get("gateway") if isinstance(config, dict) else None
+    else:
+        config = read_user_config_raw(gateway_home / "config.yaml")
+    return config if isinstance(config, dict) else None
+
+
+def _idle_seconds(config: dict[str, Any]) -> float | None:
+    """The idle exit Hermes applies for these settings (``gateway/run_idle_exit.py``
+    ``idle_exit_seconds``): absent is Hermes' default; a number above 0 is itself. ``None``: 0 or
+    below (off), or a value that cannot be told."""
+    section = config.get("gateway")
     if section is None:
         section = {}
     if not isinstance(section, dict):
-        return None
-    if section.get("service_install_choice") == "install":
         return None
     value = section.get("unmanaged_idle_exit_seconds")
     if value is None:
@@ -292,6 +336,112 @@ def _idle_seconds(gateway_home: Path) -> float | None:
     except ValueError:
         return None
     return seconds if seconds > 0 else None
+
+
+def _service_recorded(config: dict[str, Any]) -> bool:
+    section = config.get("gateway")
+    return isinstance(section, dict) and section.get("service_install_choice") == "install"
+
+
+def _on(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value == 1
+    return isinstance(value, str) and value.strip().lower() in _ON
+
+
+def _platform_names() -> frozenset[str]:
+    """Hermes' messaging platforms (``gateway.config.Platform``, public), ``local`` aside; this
+    release's list where Hermes cannot be read."""
+    from .restart_words import MESSAGING_PLATFORMS
+
+    names = set(MESSAGING_PLATFORMS) | {"api_server", "webhook", "msgraph_webhook", "wecom_callback", "relay"}
+    try:
+        from gateway.config import Platform  # type: ignore[import-not-found]
+
+        names |= {str(member.value) for member in Platform}
+    except Exception:
+        logger.debug("idle_gateway: Hermes' platform list not read", exc_info=True)
+    return frozenset(name for name in names if name not in _NOT_MESSAGING)
+
+
+def _platform_enabled(config: dict[str, Any]) -> bool:
+    """A messaging platform turned on in these settings: a block for it at the top level, under
+    ``platforms``, ``gateway.platforms`` or ``gateway`` (where Hermes' loader merges them from,
+    ``gateway/config_loader.py``) with ``enabled`` on."""
+    names = _platform_names()
+    section = config.get("gateway")
+    gateway: dict[str, Any] = section if isinstance(section, dict) else {}
+    blocks: list[Any] = [config.get(name) for name in names] + [gateway.get(name) for name in names]
+    for parent in (config.get("platforms"), gateway.get("platforms")):
+        if isinstance(parent, dict):
+            blocks += [block for name, block in parent.items() if str(name).strip().lower() not in _NOT_MESSAGING]
+    return any(isinstance(block, dict) and _on(block.get("enabled")) for block in blocks)
+
+
+def _served_homes(gateway_home: Path, runtime: dict[str, Any]) -> list[Path] | None:
+    """The homes the gateway serves: its own, and the profiles its runtime record names
+    (``served_profiles``; ``default`` is the root). ``None`` when a name cannot be a profile's."""
+    from .profile_scope import PROFILES_DIRNAME, hermes_root_of
+
+    root = hermes_root_of(gateway_home)
+    homes = [gateway_home]
+    served = runtime.get("served_profiles") or []
+    if not isinstance(served, list):
+        return None
+    for name in served:
+        text = str(name).strip()
+        if not text or "/" in text or "\\" in text or text.startswith("."):
+            return None
+        where = root if text == "default" else root / PROFILES_DIRNAME / text
+        if where not in homes:
+            homes.append(where)
+    return homes
+
+
+def _job_keeps_running(job: Any) -> bool:
+    """Hermes' cron counts this job (``is_job_runnable`` and not ``is_terminal_job``)."""
+    if not isinstance(job, dict):
+        return True  # not a record the plugin can read: counted
+    state = str(job.get("state") or "").strip()
+    paused = state == "paused" or bool(job.get("paused_at"))
+    return bool(job.get("enabled", True)) and not paused and job.get("state") not in _TERMINAL_JOB_STATES
+
+
+def _jobs_keep_running(homes: list[Path]) -> bool:
+    """A runnable cron job in any of ``homes`` (``<home>/cron/jobs.json``, a plain read of Hermes'
+    file; a file that is there but cannot be read counts as one)."""
+    from .state import read_json
+
+    for home in homes:
+        path = home / "cron" / "jobs.json"
+        if not path.exists():
+            continue
+        data = read_json(path)
+        jobs = data.get("jobs") if isinstance(data, dict) else data
+        if not isinstance(jobs, list):
+            return True
+        if any(_job_keeps_running(job) for job in jobs):
+            return True
+    return False
+
+
+def _stops_when_idle(gateway_home: Path, runtime: dict[str, Any]) -> float | None:
+    """Facts 2 to 4 for the gateway of ``gateway_home`` whose runtime record is ``runtime``: the
+    idle exit in seconds when nothing keeps that gateway up for good, else ``None``."""
+    if not _no_messaging(runtime):
+        return None
+    config = _gateway_config(gateway_home)
+    if config is None or _service_recorded(config) or _platform_enabled(config):
+        return None
+    seconds = _idle_seconds(config)
+    if seconds is None:
+        return None
+    homes = _served_homes(gateway_home, runtime)
+    if homes is None or _jobs_keep_running(homes):
+        return None
+    return seconds
 
 
 def _this_gateway() -> tuple[int, int | None] | None:
@@ -332,11 +482,22 @@ def _find_live(home: Path) -> IdleGateway | None:
         if record_names and record is not None and not _started_by_a_chat(record):
             return None
         # The runtime record carries the platforms: without it naming this gateway, no answer.
-        if not runtime_names or runtime is None or not _started_by_a_chat(runtime) or not _no_messaging(runtime):
+        if not runtime_names or runtime is None or not _started_by_a_chat(runtime):
             return None
-        seconds = _idle_seconds(where)
+        seconds = _stops_when_idle(where, runtime)
         return IdleGateway(home=where, seconds=seconds, pid=pid) if seconds is not None else None
     return None
+
+
+def _updated(record: dict[str, Any]) -> float:
+    """When Hermes last wrote ``record`` (``updated_at``, ISO 8601); oldest when unreadable."""
+    from datetime import datetime
+
+    value = record.get("updated_at")
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return float("-inf")
 
 
 def _find_stopped(home: Path) -> IdleGateway | None:
@@ -345,6 +506,7 @@ def _find_stopped(home: Path) -> IdleGateway | None:
 
     if _this_gateway() is not None or gateway_seen(home) != "stopped":
         return None
+    records: list[tuple[float, Path, dict[str, Any]]] = []
     for where in _homes(home):
         runtime = _read(where / "gateway_state.json")
         if runtime is None or runtime.get("kind") != _RECORD_KIND:
@@ -352,13 +514,18 @@ def _find_stopped(home: Path) -> IdleGateway | None:
         stamped = runtime.get("hermes_home")
         if isinstance(stamped, str) and stamped and not same_home(Path(stamped), where):
             continue
-        reason = runtime.get("exit_reason")
-        if runtime.get("gateway_state") != "stopped" or not (
-            isinstance(reason, str) and reason.startswith(IDLE_EXIT_STOP_PREFIX)
-        ):
-            return None
-        if not _started_by_a_chat(runtime) or not _no_messaging(runtime):
-            return None
-        seconds = _idle_seconds(where)
-        return IdleGateway(home=where, seconds=seconds, pid=None) if seconds is not None else None
-    return None
+        records.append((_updated(runtime), where, runtime))
+    if not records:
+        return None
+    # The newest record is the last gateway's: an old one a named profile's own gateway left never
+    # hides the newer one of the root's gateway that served it since (review of #90).
+    _when, where, runtime = max(records, key=lambda found: found[0])
+    reason = runtime.get("exit_reason")
+    if runtime.get("gateway_state") != "stopped" or not (
+        isinstance(reason, str) and reason.startswith(IDLE_EXIT_STOP_PREFIX)
+    ):
+        return None
+    if not _started_by_a_chat(runtime):
+        return None
+    seconds = _stops_when_idle(where, runtime)
+    return IdleGateway(home=where, seconds=seconds, pid=None) if seconds is not None else None

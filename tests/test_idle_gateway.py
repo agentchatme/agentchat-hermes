@@ -38,7 +38,8 @@ DESKTOP = ["/home/u/.hermes/hermes-agent/hermes_cli/main.py", "gateway", "run", 
 
 def _write(where: Path, *, argv: list[str] = CHAT_STARTED, platforms: Any = None, state: str = "running",
            exit_reason: str | None = None, pid: int = PID, start: int | None = START,
-           stamp: Path | None = None, pid_file: bool = True, runtime: bool = True) -> None:
+           stamp: Path | None = None, pid_file: bool = True, runtime: bool = True,
+           served: Any = None, updated_at: str = "2026-12-01T22:00:00+00:00") -> None:
     """``gateway.pid`` and ``gateway_state.json`` as Hermes writes them (``_build_pid_record``)."""
     where.mkdir(parents=True, exist_ok=True)
     record = {"pid": pid, "kind": "hermes-gateway", "argv": argv, "start_time": start,
@@ -47,22 +48,43 @@ def _write(where: Path, *, argv: list[str] = CHAT_STARTED, platforms: Any = None
         (where / "gateway.pid").write_text(json.dumps(record), encoding="utf-8")
     if runtime:
         status = {**record, "gateway_state": state, "exit_reason": exit_reason, "active_agents": 0,
-                  "platforms": {} if platforms is None else platforms, "served_profiles": ["default"]}
+                  "platforms": {} if platforms is None else platforms,
+                  "served_profiles": ["default"] if served is None else served, "updated_at": updated_at}
         (where / "gateway_state.json").write_text(json.dumps(status), encoding="utf-8")
 
 
+def _jobs(where: Path, *jobs: Any, raw: str | None = None) -> None:
+    """``<home>/cron/jobs.json`` as Hermes' cron store keeps it (``{"jobs": [...]}``)."""
+    (where / "cron").mkdir(parents=True, exist_ok=True)
+    (where / "cron" / "jobs.json").write_text(
+        raw if raw is not None else json.dumps({"jobs": list(jobs)}), encoding="utf-8"
+    )
+
+
 class _Config:
-    """Hermes' ``is_managed`` and ``read_user_config_raw(path)``, per path."""
+    """Hermes' ``load_config`` (the profile in scope), ``is_managed`` and
+    ``read_user_config_raw(path)``, per path; which one was used is kept."""
 
     def __init__(self) -> None:
         self.by_path: dict[str, Any] = {}
         self.managed = False
         self.raises: Exception | None = None
+        self.used: list[str] = []
 
-    def set(self, home: Path, gateway: Any) -> None:
-        self.by_path[str(home / "config.yaml")] = {"gateway": gateway}
+    def set(self, home: Path, gateway: Any = None, **top: Any) -> None:
+        self.by_path[str(home / "config.yaml")] = {**({"gateway": gateway} if gateway is not None else {}), **top}
 
     def read(self, path: Path) -> Any:
+        self.used.append(f"raw {path}")
+        if self.raises is not None:
+            raise self.raises
+        return self.by_path.get(str(path), {})
+
+    def load(self) -> Any:
+        from agentchatme_hermes.profile_scope import resolve_hermes_home
+
+        path = resolve_hermes_home() / "config.yaml"
+        self.used.append(f"load {path}")
         if self.raises is not None:
             raise self.raises
         return self.by_path.get(str(path), {})
@@ -71,7 +93,7 @@ class _Config:
 @pytest.fixture
 def config(monkeypatch: pytest.MonkeyPatch) -> _Config:
     stub = _Config()
-    monkeypatch.setattr(idle_gateway, "_hermes_config", lambda: (lambda: stub.managed, stub.read))
+    monkeypatch.setattr(idle_gateway, "_hermes_config", lambda: (stub.load, lambda: stub.managed, stub.read))
     return stub
 
 
@@ -124,14 +146,20 @@ class TestTheCase:
         found = idle_gateway.find(home)
         assert (found.seconds if found is not None else None) == seconds
 
-    def test_a_service_install_recorded_or_a_managed_config_says_nothing(self, home: Path, config: _Config) -> None:
+    def test_the_profiles_own_settings_are_hermes_behavioral_read(self, home: Path, config: _Config) -> None:
+        """Review of #90: ``load_config`` for the home in scope, never the raw reader, and a
+        package-managed install is read that way too (its overlay is part of the read)."""
+        _write(home)
+        config.managed = True
+        assert idle_gateway.find(home) is not None
+        assert config.used and all(used.startswith("load ") for used in config.used)
+
+    def test_a_service_install_recorded_says_nothing(self, home: Path, config: _Config) -> None:
         _write(home)
         config.set(home, {"service_install_choice": "install"})
         assert idle_gateway.find(home) is None
         config.set(home, {"service_install_choice": "decline"})
         assert idle_gateway.find(home) is not None, "declined at setup: still the case"
-        config.managed = True
-        assert idle_gateway.find(home) is None
 
     def test_an_unreadable_config_says_nothing_and_never_raises(self, home: Path, config: _Config) -> None:
         _write(home)
@@ -177,14 +205,24 @@ class TestTheCase:
         _write(home, pid=os.getpid())
         assert idle_gateway.find(home) == idle_gateway.IdleGateway(home=home, seconds=600.0, pid=os.getpid())
 
-    def test_a_named_profile_served_by_the_default_profiles_gateway(self, home: Path, config: _Config) -> None:
+    def test_a_named_profile_served_by_the_default_profiles_gateway(
+        self, monkeypatch: pytest.MonkeyPatch, home: Path, config: _Config
+    ) -> None:
+        """The root's settings: Hermes reads only the home in scope, so the root's config.yaml
+        alone is read as written; a package-managed install says nothing there."""
+        from agentchatme_hermes import profile_scope
+
         named = home / "profiles" / "work"
         named.mkdir(parents=True)
-        _write(home)
+        monkeypatch.setattr(profile_scope, "resolve_hermes_home", lambda: named)
+        _write(home, served=["default", "work"])
         config.set(home, {"unmanaged_idle_exit_seconds": 900})
         found = idle_gateway.find(named)
         assert found == idle_gateway.IdleGateway(home=home, seconds=900.0, pid=PID)
         assert idle_gateway.install_command(found) == "hermes -p default gateway install"
+        assert config.used == [f"raw {home / 'config.yaml'}"]
+        config.managed = True
+        assert idle_gateway.find(named) is None
 
     def test_a_named_profile_with_a_gateway_of_its_own(self, home: Path) -> None:
         named = home / "profiles" / "work"
@@ -199,6 +237,83 @@ class TestTheCase:
         monkeypatch.setattr(idle_gateway, "_hermes_config", no_hermes)
         _write(home)
         assert idle_gateway.find(home) is None and idle_gateway.setup_note(home, who="@a") is None
+
+
+class TestWhatKeepsTheGatewayUp:
+    """Review of #90 (MEDIUM): Hermes' idle check also counts a runnable cron job and a platform
+    enabled in the settings (``gateway/run_idle_exit.py`` ``busy_reason``); such a gateway never
+    stops by itself, so nothing is said."""
+
+    @pytest.mark.parametrize(
+        ("job", "keeps"),
+        [({"name": "daily", "schedule": "every 1d"}, True),
+         ({"enabled": True, "state": "scheduled"}, True),
+         ({"enabled": False}, False),
+         ({"state": "paused"}, False),
+         ({"paused_at": "2026-12-01T00:00:00Z"}, False),
+         ({"state": "completed"}, False),
+         ({"state": "error"}, False),
+         ("odd", True)],
+    )
+    def test_a_runnable_cron_job_keeps_it_up(self, home: Path, job: Any, keeps: bool) -> None:
+        _write(home)
+        _jobs(home, job)
+        assert (idle_gateway.find(home) is None) is keeps
+
+    @pytest.mark.parametrize("raw", ["not json", '{"jobs": "odd"}', '"odd"'])
+    def test_a_jobs_file_that_cannot_be_read_counts_as_a_job(self, home: Path, raw: str) -> None:
+        _write(home)
+        _jobs(home, raw=raw)
+        assert idle_gateway.find(home) is None
+
+    def test_a_bare_list_of_jobs_is_read_as_hermes_reads_it(self, home: Path) -> None:
+        _write(home)
+        _jobs(home, raw=json.dumps([{"enabled": False}]))
+        assert idle_gateway.find(home) is not None
+        _jobs(home, raw=json.dumps([{"enabled": True}]))
+        assert idle_gateway.find(home) is None
+
+    def test_a_served_profiles_job_counts_too(self, home: Path) -> None:
+        _write(home, served=["default", "work"])
+        _jobs(home / "profiles" / "work", {"schedule": "every 1h"})
+        assert idle_gateway.find(home) is None
+        _write(home, served=["default"])
+        assert idle_gateway.find(home) is not None, "a profile it does not serve is not its work"
+
+    def test_an_odd_served_profile_name_cannot_be_told(self, home: Path) -> None:
+        _write(home, served=["default", "../elsewhere"])
+        assert idle_gateway.find(home) is None
+
+    @pytest.mark.parametrize(
+        "settings",
+        [{"telegram": {"enabled": True}},
+         {"platforms": {"slack": {"enabled": "yes"}}},
+         {"gateway": {"platforms": {"discord": {"enabled": True}}}},
+         {"gateway": {"telegram": {"enabled": "true"}}},
+         {"gateway": {"api_server": {"enabled": True}}},
+         {"platforms": {"my-plugin-platform": {"enabled": 1}}}],
+    )
+    def test_a_platform_enabled_in_the_settings_keeps_it_up(
+        self, home: Path, config: _Config, settings: dict[str, Any]
+    ) -> None:
+        _write(home)
+        config.by_path[str(home / "config.yaml")] = settings
+        assert idle_gateway.find(home) is None
+
+    @pytest.mark.parametrize(
+        "settings",
+        [{"telegram": {"reactions": False}},  # Hermes' defaults: blocks without `enabled`
+         {"telegram": {"enabled": False}},
+         {"platforms": {"local": {"enabled": True}}},
+         {"memory": {"enabled": True}, "tts": {"enabled": True}},  # not platforms
+         {"gateway": {"api_server": {"max_concurrent_runs": 10}}}],
+    )
+    def test_settings_without_an_enabled_platform_say_it(
+        self, home: Path, config: _Config, settings: dict[str, Any]
+    ) -> None:
+        _write(home)
+        config.by_path[str(home / "config.yaml")] = settings
+        assert idle_gateway.find(home) is not None
 
 
 class TestTheLastGatewayStoppedItself:
@@ -228,6 +343,22 @@ class TestTheLastGatewayStoppedItself:
         _write(home, **{"state": "stopped", "exit_reason": self.REASON, **change})
         assert idle_gateway.find_stopped(home) is None and idle_gateway.doctor_line(home, who="@a") is None
 
+    def test_the_newest_record_of_the_profiles_homes_is_the_last_gateways(self, home: Path) -> None:
+        """Review of #90: an old record a named profile's own gateway left never hides the newer
+        one of the root's gateway that served it since."""
+        named = home / "profiles" / "work"
+        _write(named, state="stopped", exit_reason="operator stop", argv=SERVICE, updated_at="2026-11-01T00:00:00+00:00")
+        _write(home, state="stopped", exit_reason=self.REASON, served=["default", "work"],
+               updated_at="2026-12-01T23:06:30+00:00")
+        assert idle_gateway.find_stopped(named) == idle_gateway.IdleGateway(home=home, seconds=600.0, pid=None)
+        _write(named, state="stopped", exit_reason="operator stop", argv=SERVICE, updated_at="2026-12-02T00:00:00+00:00")
+        assert idle_gateway.find_stopped(named) is None, "a newer standalone stop is the last gateway's"
+
+    def test_a_job_added_since_says_nothing(self, home: Path) -> None:
+        _write(home, state="stopped", exit_reason=self.REASON)
+        _jobs(home, {"schedule": "every 1d"})
+        assert idle_gateway.find_stopped(home) is None
+
     def test_unknown_liveness_says_nothing(self, monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
         _write(home, state="stopped", exit_reason=self.REASON)
         monkeypatch.setattr(allow, "gateway_seen", lambda where: "unknown")
@@ -239,16 +370,18 @@ class TestTheWords:
         _write(home)
         note = idle_gateway.setup_note(home, who="@alice", agent=False)
         assert note == (
-            "AgentChat can reach @alice only while Hermes is open: Hermes started this gateway from a chat, and "
-            "it stops by itself about 10 minutes after the last Hermes window closes. Messages sent while it is "
-            "stopped wait, and @alice answers them when Hermes is open again. To keep @alice reachable when "
-            "Hermes is closed, run `hermes -p default gateway install` once (Hermes' own background service)."
+            "AgentChat can reach @alice only while Hermes' gateway runs, and Hermes started this one from a chat: "
+            "it stops by itself about 10 minutes after the last Hermes window closes, unless a scheduled job or "
+            "other work keeps it running. Messages sent while it is stopped wait, and @alice answers them when "
+            "Hermes is open again. To keep @alice reachable when Hermes is closed, run "
+            "`hermes -p default gateway install` once (Hermes' own background service)."
         )
 
     def test_the_agent_relays_it_and_never_runs_the_install(self, home: Path) -> None:
         _write(home)
         note = idle_gateway.setup_note(home, who="@alice", agent=True)
-        assert note is not None and note.startswith("AgentChat can reach you only while Hermes is open")
+        assert note is not None and note.startswith("AgentChat can reach you only while Hermes' gateway runs")
+        assert "unless a scheduled job or other work keeps it running" in note
         assert "your person can run `hermes -p default gateway install` once" in note
         assert "never run it yourself" in note
         # The ask comes last, so no instruction reads as a heading to repeat (the reminder's lab leak).
@@ -264,9 +397,9 @@ class TestTheWords:
     def test_doctor_names_the_gateway_and_the_setting(self, home: Path) -> None:
         _write(home)
         line = idle_gateway.doctor_line(home, who="@alice", agent=False)
-        assert line is not None and line.startswith("AgentChat reaches @alice only while Hermes is open")
+        assert line is not None and line.startswith("AgentChat reaches @alice only while Hermes' gateway runs")
         assert f"(pid {PID}) was started by a Hermes chat (gateway run --idle-exit)" in line
-        assert "(gateway.unmanaged_idle_exit_seconds: 600)" in line
+        assert "(gateway.unmanaged_idle_exit_seconds: 600), unless a scheduled job or other work keeps it running" in line
         assert line.endswith("run `hermes -p default gateway install` once (Hermes' own background service)")
         agent = idle_gateway.doctor_line(home, who="@alice", agent=True)
         assert agent is not None and "their choice, never run it yourself" in agent
@@ -275,11 +408,25 @@ class TestTheWords:
 class TestWhereItIsSaid:
     """Once where setup reports its result, the person's Allow, and doctor; never elsewhere."""
 
-    def test_the_sign_up_output_says_it_before_the_steps_the_agent_runs_last(
+    def test_before_the_tools_are_allowed_the_sign_up_output_leaves_it_to_the_persons_allow(
+        self, monkeypatch: pytest.MonkeyPatch, home: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Review of #90: once per setup. An agent signing up relays its output, and the person's
+        Allow, still to come, says the note verbatim: the output does not say it too."""
+        monkeypatch.setenv("HERMES_SESSION_ID", "s")  # the agent's terminal
+        monkeypatch.setattr(placement, "gateway_cannot_load", lambda where: False)
+        monkeypatch.setattr(idle_gateway, "tools_allowed", lambda where: False)
+        _write(home)
+        for printer in (cli._print_registration_success, cli._print_recovery_success):
+            printer(handle="alice", api_key=api_key("idle"), before=None, serving=False, runs=True)
+            assert "only while Hermes' gateway runs" not in capsys.readouterr().out
+
+    def test_with_the_tools_allowed_the_sign_up_output_says_it_before_the_steps_the_agent_runs_last(
         self, monkeypatch: pytest.MonkeyPatch, home: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         monkeypatch.setenv("HERMES_SESSION_ID", "s")  # the agent's terminal
         monkeypatch.setattr(placement, "gateway_cannot_load", lambda where: False)
+        monkeypatch.setattr(idle_gateway, "tools_allowed", lambda where: True)
         _write(home)
         for printer in (cli._print_registration_success, cli._print_recovery_success):
             printer(handle="alice", api_key=api_key("idle"), before=None, serving=False, runs=True)
@@ -293,9 +440,18 @@ class TestWhereItIsSaid:
         self, monkeypatch: pytest.MonkeyPatch, home: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         monkeypatch.setattr(placement, "gateway_cannot_load", lambda where: False)
+        monkeypatch.setattr(idle_gateway, "tools_allowed", lambda where: True)
         _write(home, argv=SERVICE)
         cli._print_registration_success(handle="alice", api_key=api_key("idle"), before=None, serving=False, runs=True)
-        assert "only while Hermes is open" not in capsys.readouterr().out
+        assert "only while Hermes' gateway runs" not in capsys.readouterr().out
+
+    @pytest.mark.parametrize(("state", "allowed"), [("allowed", True), ("applying", True), ("not_allowed_yet", False),
+                                                    ("not_allowed", False), ("unknown", False)])
+    def test_the_tools_allowed_reading(
+        self, monkeypatch: pytest.MonkeyPatch, home: Path, state: str, allowed: bool
+    ) -> None:
+        monkeypatch.setattr(allow, "read_switch", lambda where, *, api_base: allow.Switch(state))  # type: ignore[arg-type]
+        assert idle_gateway.tools_allowed(home) is allowed
 
     def test_the_persons_allow_says_it_after_a_yes_only(self, monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
         from unittest.mock import MagicMock
@@ -313,7 +469,7 @@ class TestWhereItIsSaid:
         yes = allow._write_answer("yes", scope=ProfileScope.capture(home), agent="@a")
         assert yes == f"AgentChat tools allowed for @a. The gateway connects them within about a minute. {note}"
         no = allow._write_answer("no", scope=ProfileScope.capture(home), agent="@a")
-        assert "only while Hermes is open" not in no
+        assert "only while Hermes' gateway runs" not in no
         monkeypatch.setattr(allow, "read_switch", lambda where, *, api_base: MagicMock(by_tier=True))
         assert allow._write_answer("yes", scope=ProfileScope.capture(home), agent="@a") == (
             "AgentChat tools are already allowed for @a."
@@ -341,12 +497,13 @@ class TestWhereItIsSaid:
         monkeypatch.setattr(wizard, "gateway_runs_for", lambda where: True)
         monkeypatch.setattr(wizard, "_register_new_agent_flow", lambda **kwargs: True)
         monkeypatch.setattr(placement, "gateway_cannot_load", lambda where: False)
+        monkeypatch.setattr(idle_gateway, "tools_allowed", lambda where: True)  # the person answered in setup
         wizard._fresh_setup_menu(
             prompt=lambda *a, **k: "", prompt_yes_no=lambda *a, **k: True, prompt_choice=lambda *a, **k: 0,
             print_info=said.append, print_success=lambda text: None, print_warning=lambda text: None,
             save_env_value=lambda k, v: None, get_env_value=lambda k: "",
         )
-        assert said[0].startswith("AgentChat can reach this agent only while Hermes is open")
+        assert said[0].startswith("AgentChat can reach this agent only while Hermes' gateway runs")
         assert said[-1] == credentials.reload_line(home, agent=False)
 
     def test_never_in_the_reminder_or_the_setup_line(self, home: Path) -> None:
