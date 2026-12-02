@@ -95,17 +95,18 @@ NO_RESTART_LINE = (
 )
 
 
-def reload_line(home: Path) -> str:
+def reload_line(home: Path, *, agent: bool) -> str:
     """A first key saved while a gateway may run that held none: the runtime starts by itself, and
     Hermes' own live load of the plugin reads the key for the hosted tools (:mod:`.key_unread`).
-    The one who reads it runs it (an agent in its terminal, or the person at theirs); it stops no
-    turn."""
+    The one who reads it runs it (an agent in its terminal, ``agent``, or the person at theirs);
+    it stops no turn."""
     from .key_unread import reload_steps
+    from .signup_steps import RUN_AS_PRINTED
 
     return (
         "A running gateway that serves this profile starts AgentChat for it by itself within about a minute. "
-        f"So that it also reads the new key for the AgentChat tools, now {reload_steps(home)}: Hermes loads "
-        "the plugin again (no restart, no turn stops)."
+        f"So that it also reads the new key for the AgentChat tools, now {reload_steps(home, agent=agent)}: "
+        "Hermes loads the plugin again (no restart, no turn stops)." + (f" {RUN_AS_PRINTED}" if agent else "")
     )
 # The gateway that runs started before the plugin's dependency was installed
 # (a first install into a running gateway): Hermes through v0.23.4 never switches
@@ -194,7 +195,7 @@ def key_in_use_line(
     if before == api_key:
         return NO_RESTART_LINE
     if not serving:
-        return reload_line(where)
+        return reload_line(where, agent=in_agent_terminal())
     return restart_hint_agent(home) if in_agent_terminal() else restart_hint(home)
 
 

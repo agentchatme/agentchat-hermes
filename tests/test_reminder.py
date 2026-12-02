@@ -53,6 +53,23 @@ class TestWhatItSays:
         assert text == reminder.REMIND_ALLOW.format(who="@alice")
         assert "/agentchat allow" in text and "Don't allow" in text
 
+    @pytest.mark.parametrize("name", ["REMIND_ALLOW", "REMIND_RESTART"])
+    def test_the_person_hears_the_agents_own_words_not_the_notes(self, name: str) -> None:
+        """Lab 2026-12-01: "One short line: I'm @… on AgentChat …" reached the person, the note's
+        instruction taken for a heading and its wording for a script. The facts come first, the ask
+        last, with no format to quote and no mention of a reminder to repeat."""
+        from agentchatme_hermes import restart_words
+
+        text = getattr(reminder, name).format(who="@alice", how=restart_words.how())
+        lowered = text.lower()
+        assert "one short line" not in lowered and "in one line" not in lowered
+        assert "this reminder" not in lowered and "tell your person in" not in lowered
+        assert text.index("you are @alice on AgentChat") < text.index("Mention this to your person")
+        assert text.endswith(
+            "Mention this to your person briefly at the start of your reply, as you would say it yourself (none of "
+            "this note's wording, and no mention of the note), then go on with their message as usual."
+        )
+
     @pytest.mark.parametrize("state", ["not_allowed", "disabled", "unknown", "applying"])
     def test_a_decision_or_an_unreadable_switch_says_nothing(self, monkeypatch: pytest.MonkeyPatch, state: str) -> None:
         save_key(api_key("remind_000000000000000"))

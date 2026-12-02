@@ -280,14 +280,14 @@ def missing_key(state: ServerState | None) -> MissingKey | None:
     """Hermes failed the server for the unset ``${AGENTCHAT_API_KEY}`` while the profile's key file
     holds a key (:mod:`.key_unread`); why, by Hermes' own value of the variable in this scope:
     ``unread`` (it has not read the key: the reload step), ``read`` (it has, and reconnects at its
-    next retry), ``source_off`` (``secrets.agentchat`` is not the plugin's or is off: the secrets
+    next retry), ``source_off`` (``secrets.agentchat`` does not turn the key source on: the secrets
     line says what to do). ``None``: another cause, or not failed. In the caller's profile scope."""
     try:
         from .key_unread import (
             hermes_reads_key,
             is_missing_key_cause,
             key_file_holds_key,
-            source_is_ours,
+            source_on,
         )
         from .profile_scope import resolve_hermes_home
 
@@ -296,7 +296,7 @@ def missing_key(state: ServerState | None) -> MissingKey | None:
         home = resolve_hermes_home()
         if not key_file_holds_key(home):
             return None
-        if not source_is_ours():
+        if not source_on():
             return "source_off"
         return "read" if hermes_reads_key(home) else "unread"
     except Exception:
@@ -306,7 +306,7 @@ def missing_key(state: ServerState | None) -> MissingKey | None:
 
 SOURCE_OFF_WORDS = (
     "Hermes cannot give the AgentChat tools the key from the key file: secrets.agentchat in this profile's "
-    "config.yaml is not the plugin's, or is off"
+    "config.yaml is missing or not enabled"
 )
 
 

@@ -81,6 +81,15 @@ class TestText:
         )
         assert len(longest) <= setup_prompt.MAX_CHARS
 
+    def test_a_forty_character_profile_keeps_the_full_line_with_every_command_named(self) -> None:
+        """Review of #90: the line says to run the commands exactly as printed, so each one names
+        its profile, the recovery's code step too, and a long profile name still gets the full form."""
+        cmd = "hermes -p " + "p" * 40 + " agentchat"
+        line = setup_prompt.NOT_SET_UP.format(cmd=cmd)
+        assert len(line) <= setup_prompt.MAX_CHARS
+        assert f"`{cmd} recover --email <email> --handle <handle>`, then `{cmd} recover --code <code>`" in line
+        assert f"`{cmd} register --code <code>`" in line
+
 
 class _Ctx:
     def __init__(self) -> None:

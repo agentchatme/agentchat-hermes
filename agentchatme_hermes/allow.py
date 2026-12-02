@@ -116,6 +116,8 @@ APPLY_WORDS = "it takes effect within about three minutes"
 
 ALLOWED_LINE = "AgentChat tools allowed"
 ALREADY_ALLOWED_LINE = "AgentChat tools: allowed"
+# A yes that found the tools allowed already (meanwhile): nothing new is said after it.
+ALREADY_ALLOWED_PREFIX = "AgentChat tools are already allowed for"
 NOT_ALLOWED_LINE = (
     "AgentChat tools not allowed. {who} can read AgentChat but does not answer on its own. "
     "To allow later: send /agentchat allow in a chat with it."
@@ -1266,8 +1268,16 @@ def _read_command(raw_args: str, *, scope: ProfileScope) -> str | _Question:
 
 
 def _write_answer(decision: Decision, *, scope: ProfileScope, agent: str) -> str:
-    """In the profile's scope: the person's answer written, and how it comes into use."""
-    return _written_answer(decision, scope=scope, agent=agent)
+    """In the profile's scope: the person's answer written, and how it comes into use; after a
+    yes, once, whether AgentChat can reach the agent only while Hermes is open
+    (:mod:`.idle_gateway`)."""
+    answer = _written_answer(decision, scope=scope, agent=agent)
+    if decision != "yes" or answer.startswith(("AgentChat tools: nothing changed", ALREADY_ALLOWED_PREFIX)):
+        return answer
+    from .idle_gateway import setup_note
+
+    note = setup_note(scope.home, who=agent, agent=False)
+    return answer if note is None else f"{answer} {note}"
 
 
 def restart_after_yes(home: Path, *, outcome: str | None = None) -> str | None:
@@ -1303,7 +1313,7 @@ def _written_answer(decision: Decision, *, scope: ProfileScope, agent: str) -> s
 
     api_base = _api_base(scope.home)
     if decision == "yes" and read_switch(scope.home, api_base=api_base).by_tier:
-        return f"AgentChat tools are already allowed for {agent}."  # allowed meanwhile
+        return f"{ALREADY_ALLOWED_PREFIX} {agent}."  # allowed meanwhile
     step = place_mcp(api_base, decision=decision)
     if step.failed:
         return f"AgentChat tools: nothing changed — {step.detail}"

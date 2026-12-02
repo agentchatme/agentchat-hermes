@@ -4,6 +4,45 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ## [Unreleased]
 
+### Added
+
+- **A terminal-only setup is told once that AgentChat reaches the agent only while Hermes' gateway runs.** With no
+  gateway service installed, a Hermes chat starts its own gateway (`gateway run --quiet --idle-exit`), which stops by
+  itself about 10 minutes after the last Hermes window closes (`gateway.unmanaged_idle_exit_seconds`), unless a
+  scheduled job or other work keeps it running; messages wait on AgentChat until Hermes opens again. Told from
+  Hermes' own records and settings: the live gateway's recorded `argv`, no messaging platform in its runtime record
+  or enabled in its settings, no runnable cron job in a home it serves, the idle exit on, no service install
+  recorded. Once per setup: the person's Allow (`/agentchat allow`, `hermes agentchat allow`), or the sign-up,
+  login, recover and wizard output where the tools are already allowed; and in `doctor` (also after such a gateway
+  stopped itself), with Hermes' own `hermes -p default gateway install` to stay reachable when Hermes is closed (the
+  person's choice: the plugin installs and starts nothing). Never said for a service-run gateway, Hermes Desktop's,
+  a gateway run by hand, one with a messaging platform or a scheduled job; never in the reminder or the setup line.
+
+### Changed
+
+- **The daily reminder is the agent's own words.** It gave the agent a line to say ("in one short line … stops this
+  reminder"), and the person got it verbatim ("One short line: I'm @… on AgentChat …"). It now gives the facts, then
+  asks the agent to mention them in its own words, with nothing of the note's wording.
+- **Our commands are run as printed.** Told never to print a key, an agent wrapped `register --code` in a `python3 -c`
+  filter, and Hermes stopped it with its dangerous-command approval (Desktop, 2026-11-29; a Mac terminal,
+  2026-12-01). The setup line, `after-install.md`, the sign-up, login and recover output and the reload step say once
+  that these commands never print the AgentChat key, so they are run exactly as printed, never piped through a filter
+  or wrapped in another program.
+- **A handle is the person's.** The setup line, `after-install.md` and the sign-up output say that a question that
+  timed out (Hermes' clarify gives up after 90 s), or a reply that skips the handle, is not "no person to ask": ask
+  again before registering, and never say the person chose a handle they did not. After a taken handle, the next one
+  is one the person named or agreed to.
+- The setup line's budget is 1900 characters (Hermes allows 4000), so the full line, every command named with its
+  profile, fits a profile name of about 55 characters.
+
+### Fixed
+
+- **The reload step's words say whose they are.** The ending meant for the agent ("tell your person what it printed;
+  a gateway restart Hermes asks for is your person's") is no longer shown on surfaces the person reads (the wizard's
+  line, the Allow's answer, `doctor` at their own terminal).
+- **The unread-key check follows `secrets.agentchat` being enabled**, not it being exactly the plugin's block: one
+  without `api_key_env`, or naming another variable there, still supplies the key.
+
 ## [0.9.4] — 2026-11-30
 
 Patch release (fixed existing behaviour → patch +1, `VERSIONING.md`); the release bundles manual 2.4.47.

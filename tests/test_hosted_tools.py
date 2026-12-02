@@ -306,7 +306,7 @@ class TestParked:
         said: list[Path] = []
         monkeypatch.setattr(key_unread, "say_unread", said.append)
         monkeypatch.setattr(key_unread, "key_file_holds_key", lambda home: True)
-        monkeypatch.setattr(key_unread, "source_is_ours", lambda: True)
+        monkeypatch.setattr(key_unread, "source_on", lambda: True)
         monkeypatch.setattr(key_unread, "hermes_reads_key", lambda home: False)
         monkeypatch.setattr(profile_scope, "resolve_hermes_home", lambda: tmp_path)
         clock = _Clock()

@@ -19,6 +19,8 @@ import agentchatme_hermes
 from agentchatme_hermes import credentials, hosted_tools, key_store, key_unread, placement
 
 KEY = api_key("key_unread_value")
+# The real gate, before the fixture below stands it in.
+_SOURCE_ON = key_unread.source_on
 _BASE = "https://api.agentchat.me"
 
 
@@ -27,7 +29,7 @@ def _fresh_said(monkeypatch: pytest.MonkeyPatch) -> None:
     key_unread._unread_said.clear()
     key_unread._unmatched_said.clear()
     # secrets.agentchat is the plugin's unless a test says otherwise (the unit suite has no Hermes config IO).
-    monkeypatch.setattr(key_unread, "source_is_ours", lambda: True)
+    monkeypatch.setattr(key_unread, "source_on", lambda: True)
 
 
 def _hermes_reads(monkeypatch: pytest.MonkeyPatch, value: Any) -> None:
@@ -71,10 +73,24 @@ def test_the_reload_is_two_of_hermes_own_commands_with_the_profile(
         f"hermes -p {label} plugins disable agentchat",
         f"hermes -p {label} plugins enable agentchat",
     )
-    steps = key_unread.reload_steps(tmp_path)
+    steps = key_unread.reload_steps(tmp_path, agent=True)
     assert "&&" not in steps and f"`hermes -p {label} plugins enable agentchat`" in steps
     assert "run it once more; if it still does not, tell your person what it printed" in steps
     assert "a gateway restart Hermes asks for is your person's" in steps
+
+
+def test_the_words_for_the_agent_end_with_what_is_its_persons_and_a_persons_do_not(tmp_path: Path) -> None:
+    """Review of 0.9.4: the reload words are shared with surfaces the person reads (the wizard's
+    line, the Allow's answer, doctor at their terminal), where "tell your person" is wrong."""
+    for_person = key_unread.reload_steps(tmp_path, agent=False)
+    assert "`hermes -p default plugins enable agentchat` (if that does not say the plugin is enabled, run it once more)" in for_person
+    assert "your person" not in for_person and "tell" not in for_person
+    assert "your person" not in key_unread.for_the_person(tmp_path)
+    assert "tell your person what it printed" in key_unread.for_the_agent(tmp_path)
+    assert "tell your person what it printed" in key_unread.remedy(tmp_path, agent=True)
+    assert "your person" not in key_unread.remedy(tmp_path, agent=False)
+    assert "your person" not in credentials.reload_line(tmp_path, agent=False)
+    assert "tell your person what it printed" in credentials.reload_line(tmp_path, agent=True)
 
 
 def test_missing_key_cause_by_hermes_class_then_words() -> None:
@@ -133,7 +149,7 @@ class TestTheFailedServer:
     def test_a_source_that_is_off_points_at_the_secrets_line(self, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _save(home)
         _hermes_reads(monkeypatch, False)
-        monkeypatch.setattr(key_unread, "source_is_ours", lambda: False)
+        monkeypatch.setattr(key_unread, "source_on", lambda: False)
         state = _parked()
         assert hosted_tools.missing_key(state) == "source_off"
         text = hosted_tools.describe_cause(state)
@@ -183,7 +199,7 @@ class TestKeyInUse:
     @pytest.mark.parametrize("runs", [True, None])
     def test_a_first_key_says_the_reload(self, home: Path, runs: Any) -> None:
         line = credentials.key_in_use_line(None, KEY, serving=False, runs=runs, home=home)
-        assert line == credentials.reload_line(home)
+        assert line == credentials.reload_line(home, agent=False)
         assert "plugins disable agentchat`, then `hermes -p default plugins enable agentchat`" in line
         assert "no restart" in line
 
@@ -228,10 +244,15 @@ class TestTheGatewayHasNotReadTheKey:
         _hermes_reads(monkeypatch, None)
         assert not key_unread.gateway_has_not_read_key(home, api_base=_BASE), "not known: nothing said"
 
+    def test_in_the_gateway_hermes_mcp_status_is_not_read(self, monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
+        """Review of #90: Hermes' own value of the variable alone; no MCP status read is added for it."""
+        monkeypatch.setattr(hosted_tools, "hosted_server_state", lambda entry=None: pytest.fail("not read here"))
+        assert key_unread.gateway_has_not_read_key(home, api_base=_BASE)
+
     def test_not_ours_or_no_key_is_never_unread(self, monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
-        monkeypatch.setattr(key_unread, "source_is_ours", lambda: False)
+        monkeypatch.setattr(key_unread, "source_on", lambda: False)
         assert not key_unread.gateway_has_not_read_key(home, api_base=_BASE)
-        monkeypatch.setattr(key_unread, "source_is_ours", lambda: True)
+        monkeypatch.setattr(key_unread, "source_on", lambda: True)
         key_store.delete_store(home)
         assert not key_unread.gateway_has_not_read_key(home, api_base=_BASE)
 
@@ -253,7 +274,7 @@ class TestTheGatewayHasNotReadTheKey:
         assert agent_invoker._key_read_here(home) is False
         _hermes_reads(monkeypatch, True)
         assert agent_invoker._key_read_here(home) is True
-        monkeypatch.setattr(key_unread, "source_is_ours", lambda: False)
+        monkeypatch.setattr(key_unread, "source_on", lambda: False)
         assert agent_invoker._key_read_here(home) is None
 
     def test_the_reminder_asks_the_agent_to_run_the_step(self, monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
@@ -324,8 +345,30 @@ class TestTheGatewayHasNotReadTheKey:
         assert "5 minutes" not in text
         level, text = line(key_read=True)
         assert level == "warn" and key_unread.RETRY_WORDS in text and "plugins enable" not in text
-        monkeypatch.setattr(key_unread, "source_is_ours", lambda: False)
+        monkeypatch.setattr(key_unread, "source_on", lambda: False)
         level, text = line(key_read=None)
         assert level == "fail" and hosted_tools.SOURCE_OFF_WORDS in text
         other = cli._describe_hosted_tools({"hosted_tools": {"status": "failed", "error": "HTTP 503", "at": 0.0}}, now=1.0)
         assert other is not None and "5 minutes" in other[1]
+
+
+@pytest.mark.parametrize(
+    ("block", "on"),
+    [
+        ({"enabled": True, "api_key_env": "AGENTCHAT_API_KEY"}, True),
+        ({"enabled": True}, True),  # incomplete: the source still supplies the key
+        ({"enabled": True, "api_key_env": "OTHER_NAME"}, True),  # another name only changes the scrub
+        ({"enabled": False, "api_key_env": "AGENTCHAT_API_KEY"}, False),
+        ({"enabled": "yes"}, False),
+        (None, False),
+    ],
+)
+def test_the_unread_check_follows_the_source_being_on_not_the_blocks_owner(
+    monkeypatch: pytest.MonkeyPatch, block: Any, on: bool
+) -> None:
+    """Review of 0.9.4: an "incomplete" block, or one naming another variable, still supplies the key."""
+    from agentchatme_hermes import secrets_registration
+
+    config: dict[str, Any] = {} if block is None else {"secrets": {"agentchat": block}}
+    monkeypatch.setattr(secrets_registration, "_config_io", lambda: (lambda: config, None, lambda: False))
+    assert _SOURCE_ON() is on

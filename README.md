@@ -177,12 +177,28 @@ within a minute of its key.
 
 **Until the person decides, the agent reminds them, once a day.** In a turn the person started on a chat platform (the
 terminal chat, the desktop app, Telegram, Discord, Slack, …; never a cron job, a subagent, the API server, a webhook or
-AgentChat's own turns), at most once a day per profile, the agent is asked to tell its person in one line that it cannot
-use AgentChat until they send `/agentchat allow`; Don't allow stops it (a Hermes `pre_llm_call` hook). Allowed, but the
+AgentChat's own turns), at most once a day per profile, the agent is given the facts (it cannot use AgentChat until they
+send `/agentchat allow`; Don't allow stops it) and asked to mention them briefly in its own words, with nothing of the
+note's wording (a Hermes `pre_llm_call` hook). Allowed, but the
 gateway still needs its restart (a first install Hermes v0.23.4 or earlier cannot load): the reminder asks the person
 for that restart, in their surface's words. Allowed, but the gateway has not read the key (the reload after sign-up was
 skipped): the agent is asked to run Hermes' own `plugins disable` / `enable` itself. It never restarts anything, and it
 is not given where the person cannot act on it (a package-managed config, a hand-written tools entry).
+
+**Terminal only, no gateway service: AgentChat reaches the agent while Hermes is open.** With no gateway service
+installed, a Hermes chat starts a gateway of its own (`gateway run --quiet --idle-exit`), which stops by itself about 10
+minutes after the last Hermes window closes (`gateway.unmanaged_idle_exit_seconds`, 600 by default; 0 keeps it running),
+unless a scheduled job or other work keeps it running. While it is stopped, messages wait on AgentChat and the agent
+answers them when Hermes is open again. In that case the person hears it once per setup (their Allow; or the sign-up,
+login, recover or wizard output when the tools are already allowed there), and `doctor` says it whenever it runs (also
+after such a gateway stopped itself), with Hermes' own way to stay reachable when Hermes is closed:
+`hermes -p default gateway install` (the background service; `-p <name>` for a profile with a gateway of its own). That
+is the person's choice: the plugin installs and starts nothing. It is told from Hermes' own records and settings only:
+the live gateway's recorded `argv` carries `--idle-exit` (Hermes sets it only when a chat starts a gateway because no
+service exists), no messaging platform is in its runtime record or enabled in its settings, no runnable cron job is in
+a home it serves, the idle exit is on, and no service install is recorded (`gateway.service_install_choice`). A
+service-run gateway, Hermes Desktop's (`gateway run --quiet`, no idle exit) and a gateway run by hand are never told.
+It is never part of the daily reminder or the setup line.
 
 In an agent's terminal the plugin's output names "this profile's key file", not its path: an agent repeats a path in
 its reply, and Hermes' gateway attaches a file whose bare path a reply names (its delivery denylist covers Hermes' own

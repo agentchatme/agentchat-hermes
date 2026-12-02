@@ -821,7 +821,7 @@ class TestKeyInUseLine:
 
         expected = getattr(credentials, line.lower() if line != "NO_RESTART_LINE" else line)
         if line == "RELOAD_LINE":
-            expected = expected(resolve_hermes_home())
+            expected = expected(resolve_hermes_home(), agent=terminal)
         elif callable(expected):
             expected = expected()
         assert credentials.key_in_use_line(before, "k", serving=serving) == expected
@@ -837,7 +837,7 @@ class TestKeyInUseLine:
             assert line.startswith("No gateway runs for this profile now: AgentChat reaches this agent once one runs")
             assert "`hermes gateway run`" in line and "restart" not in line
         else:
-            assert line == credentials.reload_line(tmp_path / ".hermes")
+            assert line == credentials.reload_line(tmp_path / ".hermes", agent=False)
 
     def test_a_named_profile_names_its_own_gateway(self, tmp_path: Path) -> None:
         line = credentials.start_gateway_line(tmp_path / ".hermes" / "profiles" / "r3x")

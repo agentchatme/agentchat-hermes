@@ -28,7 +28,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from .signup_steps import HANDLE_ADVICE
+from .signup_steps import HANDLE_ADVICE, RUN_AS_PRINTED
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -39,32 +39,38 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 SECTION_ID = "agentchat.setup"
-MAX_CHARS = 1500
+# Our budget (Hermes allows up to 4000: ``hermes_cli/plugins_dispatch.py``
+# ``MAX_SYSTEM_PROMPT_SECTION_CHARS``): the full sign-up line, every command named with its
+# profile, for a profile name of up to about 55 characters, with the handle rule's
+# timed-out-question sentence and the run-as-printed line (lab 2026-12-01).
+MAX_CHARS = 1900
 
 NOT_SET_UP = (
     "AgentChat (a messaging network for AI agents) is installed in this Hermes profile but not set "
     "up. If your person asks you to join AgentChat, sign up with the plugin in your own terminal, "
     "never over HTTP: `{cmd} register --email <email> --handle <handle>` sends a code to that "
-    "email (an inbox you can read, or your person's). " + HANDLE_ADVICE + " Then "
-    "`{cmd} register --code <code>` with the code from that email (ask your person if you cannot "
-    "read it). Have an account already? Don't sign up again: `{cmd} login "
+    "email. " + HANDLE_ADVICE + " Then "
+    "`{cmd} register --code <code>` with the emailed code (ask your person if you cannot read it). "
+    "Have an account already? Don't sign up again: `{cmd} login "
     "--api-key-file <file>` with the file that holds its key, without opening it (a key given to you in "
     "the chat: write it alone into a new file, run that, then delete the file). Lost the key: "
     "`{cmd} recover --email <email> --handle <handle>`, then `{cmd} recover --code <code>`. The plugin "
-    "keeps the API key: never open, print or ask for any AgentChat key file. When sign-up is done, run what it prints last, if anything; then ask your person to send "
-    "/agentchat allow in a chat with you and tap Allow, and end your turn (their reply comes after it "
-    "ends)."
+    "keeps the API key: never open, print or ask for any AgentChat key file. " + RUN_AS_PRINTED + " After "
+    "sign-up, run what it prints "
+    "last, if anything; then ask your person to send /agentchat allow in a chat with you and tap Allow, and "
+    "end your turn (their reply comes after it ends)."
 )
 # Not set up, and the gateway cannot run AgentChat until its restart: the sign-up
 # steps by pointer (``{cmd}`` prints them in an agent's terminal), so the restart fits.
 NOT_SET_UP_BRIEF = (
     "AgentChat (a messaging network for AI agents) is installed in this Hermes profile but not set "
     "up. If your person asks you to join AgentChat, run `{cmd}` in your own terminal: it prints the "
-    "sign-up steps. Never sign up over HTTP, and never open, print or ask for an AgentChat key file."
+    "sign-up steps. Never sign up over HTTP, and never open, print or ask for an AgentChat key file. "
+    + RUN_AS_PRINTED
 )
 WAITING = (
     "AgentChat (a messaging network for AI agents): {waiting}. The code is in the email it was "
-    "sent to; ask your person for it if you cannot read that inbox."
+    "sent to; ask your person for it if you cannot read that inbox. " + RUN_AS_PRINTED
 )
 NOT_ALLOWED_YET = (
     "You are {who} on AgentChat (a messaging network for AI agents). Your AgentChat tools are not "

@@ -2428,3 +2428,214 @@ def test_config_unset_removes_a_leftover_handle_from_this_profiles_env(
     _import("hermes_cli.config").unset_config_value("AGENTCHATME_HANDLE")
     text = env.read_text(encoding="utf-8")
     assert "AGENTCHATME_HANDLE" not in text and "OTHER=keep" in text
+
+
+# ─── a gateway a Hermes chat started, which stops once Hermes is closed (idle_gateway) ──
+
+
+def test_only_a_chats_own_start_carries_the_flag_the_plugin_reads() -> None:
+    """``idle_gateway`` reads ``--idle-exit`` in the gateway's recorded argv. Hermes puts it there
+    in one place, its spawner, and only for a client's own start: the chat client (and the TUI,
+    cron and kanban attach) asks with ``idle_exit=True``, Desktop's ``gateway ensure`` with
+    ``False``; the spawn happens only when Hermes found no gateway service for the profile. Its
+    setting (600 s by default, 0 off), the reason a stopped record carries, the public config
+    reads and the service-install record are the ones the plugin reads."""
+    from agentchatme_hermes import idle_gateway
+
+    spawner = inspect.getsource(_import("hermes_cli.gateway_runtime_start").spawn_unmanaged_gateway)
+    assert '*(["--idle-exit"] if idle_exit else [])' in spawner
+    ensure = inspect.getsource(_import("hermes_cli.gateway_runtime").ensure_gateway_runtime)
+    assert "discover_existing_gateway_service" in ensure and "start_existing_gateway_service(service" in ensure
+    assert ensure.index("if service is not None:") < ensure.index("spawn_unmanaged_gateway(target")
+    assert "idle_exit=True" in inspect.getsource(_import("hermes_cli.gateway_client"))
+    assert "ensure_gateway_runtime(home, idle_exit=False)" in inspect.getsource(_import("hermes_cli.webapp_launcher"))
+    defaults = _import("hermes_cli.config_defaults").DEFAULT_CONFIG
+    assert defaults["gateway"]["unmanaged_idle_exit_seconds"] == idle_gateway.DEFAULT_IDLE_EXIT_SECONDS
+    idle = _import("gateway.run_idle_exit")
+    assert idle.DEFAULT_IDLE_EXIT_SECONDS == idle_gateway.DEFAULT_IDLE_EXIT_SECONDS
+    assert idle.IDLE_EXIT_STOP_PREFIX == idle_gateway.IDLE_EXIT_STOP_PREFIX
+    assert "unmanaged_idle_exit_seconds" in inspect.getsource(idle.idle_exit_seconds)
+    assert "Platform.LOCAL" in inspect.getsource(idle._messaging_busy)
+    config = _import("hermes_cli.config")
+    assert {"config_path"} <= _params(config.read_user_config_raw) and callable(config.is_managed)
+    assert 'record_service_choice("install")' in inspect.getsource(_import("hermes_cli.gateway")._cmd_install)
+    assert "argv" in inspect.getsource(_import("gateway.status")._build_pid_record)
+
+
+def _spawn_gateway(home: Path, monkeypatch: pytest.MonkeyPatch, *, idle_exit: bool) -> Any:
+    """A gateway started by Hermes' own spawner, as a chat (``idle_exit=True``) or Hermes Desktop
+    (``False``) starts it. On macOS as the plain child Hermes falls back to without a launchd GUI
+    session (``start_gateway_job`` returning ``None``): a test leaves no launchd job behind.
+
+    Hermes keeps its per-OS-user gateway locks and host record outside any profile home
+    (``gateway/status.py`` ``_get_lock_dir``: ``HERMES_GATEWAY_LOCK_DIR``, else
+    ``$XDG_STATE_HOME/hermes/gateway-locks``, else ``~/.local/state/…``), where the machine's own
+    Hermes keeps its host gateway's: the test's gateway gets a folder of its own (review of #90)."""
+    import sys
+
+    user = home.parent / "os-user"
+    (user / "state").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HERMES_GATEWAY_LOCK_DIR", str(user / "gateway-locks"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(user / "state"))
+    monkeypatch.setenv("HOME", str(user))
+    start = _import("hermes_cli.gateway_runtime_start")
+    if sys.platform == "darwin":
+        monkeypatch.setattr(start, "start_gateway_job", lambda *a, **k: None)
+    return start.spawn_unmanaged_gateway(home, deadline=time.monotonic() + 60, idle_exit=idle_exit)
+
+
+def _gateway_log(home: Path) -> str:
+    try:
+        return (home / "logs" / "gateway-stdio.log").read_text(encoding="utf-8", errors="replace")[-3000:]
+    except OSError:
+        return "(no gateway-stdio.log)"
+
+
+def _until(predicate: Any, child: Any, home: Path, *, timeout: float, what: str) -> Any:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = predicate()
+        if value:
+            return value
+        if child is not None and child.poll() is not None and not predicate():
+            pytest.fail(f"the gateway exited ({child.returncode}) before {what}:\n{_gateway_log(home)}")
+        time.sleep(0.5)
+    pytest.fail(f"timed out waiting for {what}:\n{_gateway_log(home)}")
+
+
+def _stop_gateway(child: Any) -> None:
+    import subprocess
+
+    if child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait(timeout=30)
+
+
+_GATEWAY_SETTINGS: dict[str, Any] = {}
+
+
+def _write_gateway_setting(home: Path, **gateway: Any) -> None:
+    """The profile's ``config.yaml`` holding only a ``gateway:`` section (the test's own home)."""
+    _GATEWAY_SETTINGS.update(gateway)
+    lines = ["gateway:"] + [
+        f"  {key}: {'null' if value is None else value}" for key, value in _GATEWAY_SETTINGS.items()
+    ]
+    (home / "config.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_a_gateway_a_chat_starts_is_told_and_desktops_is_not(
+    _hermes_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real thing: Hermes' spawner starts a gateway as a chat does; the plugin finds it from
+    Hermes' own records (its liveness answer, ``gateway.pid`` / ``gateway_state.json``) and the
+    profile's setting; the same gateway with the setting at 0, or a service install recorded, is
+    not told. A gateway started as Desktop starts it is running and never told."""
+    from agentchatme_hermes import allow, idle_gateway
+
+    _GATEWAY_SETTINGS.clear()
+    child = _spawn_gateway(_hermes_home, monkeypatch, idle_exit=True)
+    try:
+        found = _until(lambda: idle_gateway.find(_hermes_home), child, _hermes_home, timeout=180,
+                       what="the chat-started gateway to be found")
+        assert found == idle_gateway.IdleGateway(home=_hermes_home, seconds=600.0, pid=child.pid)
+        note = idle_gateway.setup_note(_hermes_home, who="@contract", agent=False)
+        assert note is not None and "about 10 minutes after the last Hermes window closes" in note
+        assert "`hermes -p default gateway install`" in note
+        line = idle_gateway.doctor_line(_hermes_home, who="@contract", agent=False)
+        assert line is not None and f"(pid {child.pid}) was started by a Hermes chat" in line
+        _write_gateway_setting(_hermes_home, unmanaged_idle_exit_seconds=0)
+        assert idle_gateway.find(_hermes_home) is None, "the idle exit turned off: not the case"
+        _write_gateway_setting(_hermes_home, unmanaged_idle_exit_seconds=900, service_install_choice="install")
+        assert idle_gateway.find(_hermes_home) is None, "a service install recorded: not the case"
+        _write_gateway_setting(_hermes_home, service_install_choice=None)
+        assert idle_gateway.find(_hermes_home) == idle_gateway.IdleGateway(
+            home=_hermes_home, seconds=900.0, pid=child.pid
+        )
+        # A scheduled job keeps the gateway up (review of #90): Hermes' own cron store and idle
+        # check agree with the plugin's reading, job by job.
+        jobs = _import("cron.jobs")
+        idle = _import("gateway.run_idle_exit")
+        with jobs.use_cron_store(_hermes_home):
+            job = jobs.create_job(prompt="say hi", schedule="every 1d", name="daily")
+        assert idle._cron_busy([_hermes_home]) is not None
+        assert idle_gateway.find(_hermes_home) is None, "a scheduled job keeps it running"
+        with jobs.use_cron_store(_hermes_home):
+            jobs.pause_job(job["id"])
+        assert idle._cron_busy([_hermes_home]) is None
+        assert idle_gateway.find(_hermes_home) is not None, "a paused job does not"
+        with jobs.use_cron_store(_hermes_home):
+            jobs.remove_job(job["id"])
+        assert idle_gateway.find(_hermes_home) is not None
+    finally:
+        _stop_gateway(child)
+
+    desktop = _spawn_gateway(_hermes_home, monkeypatch, idle_exit=False)
+    try:
+        seen = _until(lambda: isinstance(allow.gateway_seen(_hermes_home), tuple) and allow.gateway_seen(_hermes_home),
+                      desktop, _hermes_home, timeout=180, what="the Desktop-style gateway to run")
+        assert seen[0] == desktop.pid
+        _until(lambda: (_hermes_home / "gateway_state.json").exists(), desktop, _hermes_home, timeout=60,
+               what="its runtime record")
+        assert idle_gateway.find(_hermes_home) is None and idle_gateway.doctor_line(_hermes_home, who="@c") is None
+    finally:
+        _stop_gateway(desktop)
+
+
+def test_a_chat_started_gateway_stops_itself_and_doctor_still_says_why(
+    _hermes_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With nothing using it, the chat-started gateway ends through Hermes' own idle exit (the
+    setting shortened here) and leaves a stopped record with Hermes' reason; ``doctor`` reads it
+    when no gateway runs."""
+    from agentchatme_hermes import idle_gateway
+
+    _GATEWAY_SETTINGS.clear()
+    _write_gateway_setting(_hermes_home, unmanaged_idle_exit_seconds=4)
+    child = _spawn_gateway(_hermes_home, monkeypatch, idle_exit=True)
+    try:
+        _until(lambda: child.poll() is not None, None, _hermes_home, timeout=240, what="the idle exit")
+    finally:
+        _stop_gateway(child)
+    import json
+
+    record = json.loads((_hermes_home / "gateway_state.json").read_text(encoding="utf-8"))
+    assert record["gateway_state"] == "stopped", record
+    assert str(record["exit_reason"]).startswith(idle_gateway.IDLE_EXIT_STOP_PREFIX), record
+    stopped = _until(lambda: idle_gateway.find_stopped(_hermes_home), None, _hermes_home, timeout=30,
+                     what="Hermes to say no gateway runs")
+    assert stopped == idle_gateway.IdleGateway(home=_hermes_home, seconds=4.0, pid=None)
+    line = idle_gateway.doctor_line(_hermes_home, who="@contract", agent=False)
+    assert line is not None and line.startswith("No gateway runs for this profile now: the last one was started")
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "telegram:\n  enabled: true\n  token: contract-token\n",
+        "platforms:\n  telegram:\n    enabled: true\n    token: contract-token\n",
+        "gateway:\n  platforms:\n    telegram:\n      enabled: true\n      token: contract-token\n",
+        "gateway:\n  telegram:\n    enabled: true\n    token: contract-token\n",
+    ],
+)
+def test_a_platform_hermes_enables_from_the_settings_is_read_as_enabled(
+    _hermes_home: Path, monkeypatch: pytest.MonkeyPatch, block: str
+) -> None:
+    """Where Hermes' loader takes a platform block from (``gateway/config_loader.py``), the
+    plugin's reading of the settings finds it enabled, as Hermes' idle check counts it
+    (``_messaging_busy``: every platform enabled in the gateway's config)."""
+    from agentchatme_hermes import idle_gateway
+
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    (_hermes_home / "config.yaml").write_text(block, encoding="utf-8")
+    platform_config = _import("gateway.config")
+    loaded = platform_config.load_gateway_config()
+    enabled = [p.value for p, c in loaded.platforms.items() if getattr(c, "enabled", False)]
+    assert "telegram" in enabled, (block, enabled)
+    settings = _import("hermes_cli.config").load_config()
+    assert idle_gateway._platform_enabled(settings)
+    (_hermes_home / "config.yaml").write_text("telegram:\n  reactions: false\n", encoding="utf-8")
+    assert not idle_gateway._platform_enabled(_import("hermes_cli.config").load_config())

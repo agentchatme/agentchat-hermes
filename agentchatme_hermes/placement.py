@@ -668,12 +668,16 @@ def default_gateway_pid(home: Path) -> int | None:
 
 
 def _gateway_restart_command(home: Path, label: str, pid: object) -> str:
-    """The restart that frees the gateway holding this profile's socket. The
-    default profile's gateway, and a gateway that multiplexes profiles (it is
-    the default profile's: the pid the health record names), restart with
-    `hermes gateway restart`; `hermes -p <name> gateway restart` on a profile
-    such a gateway serves reconnects only Hermes' own adapters, not this
-    socket. Only a named profile with a gateway of its own takes `-p`."""
+    """The restart that frees the gateway holding this profile's socket. Every
+    command names its profile with `-p`, `-p default` included: Hermes reads a
+    sticky ``active_profile`` when none is given, which could point a bare
+    `hermes gateway restart` at another profile's gateway. The default
+    profile's gateway, and a gateway that multiplexes profiles (it is the
+    default profile's: the pid the health record names), restart with
+    `hermes -p default gateway restart`; `hermes -p <name> gateway restart` on a
+    profile such a gateway serves reconnects only Hermes' own adapters, not
+    this socket, so only a named profile with a gateway of its own is given its
+    own name."""
     if label == "default":
         return "`hermes -p default gateway restart`"
     host = default_gateway_pid(home)
