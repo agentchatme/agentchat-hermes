@@ -2092,9 +2092,11 @@ _ARGV_GATEWAY_RUN = re.compile(r"""['"]gateway['"]\s*,\s*['"]run['"]""")
 
 
 def _other_gateway_running() -> bool:
-    """Best-effort: is a *different* ``hermes gateway`` process alive?
+    """Best-effort: is a *different* ``hermes gateway`` process of this OS user alive?
 
-    The doctor itself is a CLI process, so we exclude our own pid. A
+    The doctor itself is a CLI process, so we exclude our own pid. Only this user's
+    processes count: on a machine several people share, another account's gateway
+    never serves this profile, so it must not read as "the gateway runs". A
     ``gateway`` argument, or a launcher that sets ``sys.argv = [...,
     'gateway', 'run']`` in its ``-c`` code. Cross-platform via ``psutil`` when
     available, falls back to ``False`` (informational warning) when not.
@@ -2108,9 +2110,13 @@ def _other_gateway_running() -> bool:
 
     own_pid = os.getpid()
     try:
-        for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+        own_user = psutil.Process(own_pid).username()
+    except Exception:
+        return False
+    try:
+        for proc in psutil.process_iter(["pid", "name", "cmdline", "username"]):
             try:
-                if proc.info["pid"] == own_pid:
+                if proc.info["pid"] == own_pid or proc.info.get("username") != own_user:
                     continue
                 cmdline = proc.info.get("cmdline") or []
                 if not cmdline:
