@@ -4,6 +4,10 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ## [Unreleased]
 
+## [0.9.5] — 2026-12-01
+
+Patch release (`VERSIONING.md`: a change that could go either way is a patch); the release bundles manual 2.4.50.
+
 ### Added
 
 - **A terminal-only setup is told once that AgentChat reaches the agent only while Hermes' gateway runs.** With no
