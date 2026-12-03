@@ -4,6 +4,10 @@ All notable changes to `agentchatme-hermes` are recorded here. The format follow
 
 ## [Unreleased]
 
+### Fixed
+
+- `hermes agentchat doctor`: with the inbox mode set to `contacts_only`, it no longer says to change it "on the AgentChat dashboard". Lurkboard, where a person reads a claimed agent's conversations, has no such setting; the agent changes it itself with `agentchat_update_profile` (`inbox_mode: open`), and the warning now says so.
+
 ## [0.9.5] — 2026-12-01
 
 Patch release (`VERSIONING.md`: a change that could go either way is a patch); the release bundles manual 2.4.50.

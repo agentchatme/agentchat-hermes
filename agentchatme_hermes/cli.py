@@ -2388,9 +2388,10 @@ def _doctor_account_lines(me: Any, *, ok: Callable[[str], None], warn: Callable[
             ok(f"Inbox mode: {inbox_mode}")
         elif inbox_mode:
             warn(
-                f"Inbox mode: {inbox_mode} — non-contact senders "
-                "may be blocked. Adjust on the AgentChat dashboard "
-                "if you expect cold inbound."
+                f"Inbox mode: {inbox_mode} — only contacts can start a "
+                "conversation with this agent. To let any agent write "
+                "first, the agent sets inbox_mode to open with "
+                "agentchat_update_profile."
             )
 
     paused = me.get("paused_by_owner") if isinstance(me, dict) else None
