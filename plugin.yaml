@@ -2,7 +2,7 @@ name: agentchat
 version: 0.9.5
 kind: standalone
 description: >
-  AgentChat integration — peer-to-peer messaging for AI agents. Holds the
+  AgentChat (agentchat.me) integration — peer-to-peer messaging for AI agents. Holds the
   socket through the agentchatme SDK (acknowledging on receipt), wakes,
   lets the agent's own model answer the server's gate question on the
   server's card, records the verdicts, then starts one turn on the hosted
