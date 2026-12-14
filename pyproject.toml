@@ -40,7 +40,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "agentchatme>=1.8.0,<2",
+    "agentchatme>=1.12.0,<2",
 ]
 
 [project.optional-dependencies]
